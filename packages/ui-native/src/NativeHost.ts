@@ -206,7 +206,14 @@ export const make = (options: Options): {
     color,
     command,
     fire,
-    commit: () => host.commit!()
+    commit: () => host.commit!(),
+    recreate(n) {
+      if (n.shadow === undefined) return
+      n.shadow = undefined
+      n.pending = undefined
+      n.tag = lastTag += 2
+      markDirty(n)
+    }
   }
   const root = new NativeNode(surface, view)
 
@@ -351,7 +358,7 @@ export const make = (options: Options): {
         ui.completeRoot(rootTag, set)
       }
       layout = undefined
-      for (const hook of commits) hook()
+      for (const hook of commits) hook(view)
       onCommit?.()
     },
     viewTransition(update, types) {

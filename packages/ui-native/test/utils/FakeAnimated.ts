@@ -3,6 +3,10 @@
  * node graph as native does, so tests read what a view shows. It throws
  * where native would fail or leak: a node created twice, an edge or a view
  * connection to a missing node, or a node dropped while still connected.
+ *
+ * Like native, a view keeps the values the driver last showed for its keys
+ * after the driver disconnects. With `ios` on, it holds graph operations
+ * until an operation iOS flushes: starting, stopping or setting a value.
  */
 type Config = Record<string, any>
 
@@ -13,8 +17,16 @@ export const make = () => {
   const events = new Map<string, number>()
   const running = new Map<
     number,
-    { node: number; toValue: number; end: (r: { finished: boolean }) => void }
+    {
+      node: number
+      from: number
+      toValue: number
+      end: (r: { finished: boolean }) => void
+    }
   >()
+  const kept = new Map<number, Record<string, unknown>>()
+  const queued: Array<() => void> = []
+  let ios = false
   let batches = 0
   let open = false
   const need = (tag: number) => {
@@ -97,6 +109,7 @@ export const make = () => {
     },
     disconnectAnimatedNodeFromView(tag: number, view: number) {
       if (views.get(view) !== tag) throw new Error("not connected " + tag)
+      kept.set(view, shown(view)!)
       views.delete(view)
     },
     dropAnimatedNode(tag: number) {
@@ -119,7 +132,12 @@ export const make = () => {
       end: (r: { finished: boolean }) => void
     ) {
       if (need(tag).type !== "value") throw new Error("not a value node")
-      running.set(id, { node: tag, toValue: config.toValue, end })
+      running.set(id, {
+        node: tag,
+        from: value(tag),
+        toValue: config.toValue,
+        end
+      })
     },
     stopAnimation: stop,
     setAnimatedNodeValue(tag: number, to: number) {
@@ -141,13 +159,38 @@ export const make = () => {
       throw new Error("no event " + view + event)
     }
   }
+  const shown = (view: number) => {
+    const props = views.get(view)
+    const live = props === undefined
+      ? undefined
+      : style(need(props).props.style)
+    return live === undefined ? kept.get(view) : { ...kept.get(view), ...live }
+  }
+  const flushed = [
+    "startAnimatingNode",
+    "stopAnimation",
+    "setAnimatedNodeValue"
+  ]
+  const deferred = Object.fromEntries(
+    Object.entries(module).map(([name, op]) => [
+      name,
+      (...args: Array<any>) => {
+        if (!ios || name.endsWith("OperationBatch")) return (op as any)(...args)
+        queued.push(() => (op as any)(...args))
+        if (flushed.includes(name)) {
+          for (const run of queued.splice(0)) run()
+        }
+      }
+    ])
+  ) as typeof module
   return {
-    module,
-    /** The animated props the driver shows on view `tag`, if connected. */
-    view: (tag: number) => {
-      const props = views.get(tag)
-      return props === undefined ? undefined : style(need(props).props.style)
+    module: deferred,
+    /** Holds graph operations as iOS does, until one it flushes. */
+    ios: (on: boolean) => {
+      ios = on
     },
+    /** The animated props view `tag` shows, live or kept from the driver. */
+    view: shown,
     /** Delivers a scroll event from view `tag` to the values bound to it. */
     scroll: (
       tag: number,
@@ -156,6 +199,12 @@ export const make = () => {
       for (const axis of ["x", "y"] as const) {
         const at = events.get(tag + "onScrollcontentOffset." + axis)
         if (at !== undefined) need(at).value = offset[axis] ?? 0
+      }
+    },
+    /** Moves every animation `t` of the way from its start to its end. */
+    progress: (t: number) => {
+      for (const a of running.values()) {
+        need(a.node).value = a.from + (a.toValue - a.from) * t
       }
     },
     /** Runs every animation to its end. */

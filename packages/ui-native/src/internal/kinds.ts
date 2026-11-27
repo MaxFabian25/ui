@@ -89,7 +89,7 @@ export const props = new Map<
 >()
 
 /** Called after every commit, by kit modules that follow nodes. @internal */
-export const commits = new Set<() => void>()
+export const commits = new Set<(host: ViewHost) => void>()
 
 /** `LayoutAnimation` configs by view transition type. @internal */
 export const layouts = new Map<string, object>()

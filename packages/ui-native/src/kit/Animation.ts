@@ -301,7 +301,13 @@ export const diffClamp = (
  * An expression shows its value at a scroll offset of `0` until the driver
  * takes over. When every target is reached, the end values are committed,
  * so a press on a moved view lands where it is shown, and `animationEnd`
- * fires.
+ * fires. A target set with `immediate` is reached at once.
+ *
+ * **Gotchas**
+ *
+ * Native keeps showing the driver's last value for a key until the view is
+ * deleted. When a mounted element stops animating a key, it gets a new
+ * native view, which loses native state such as a scroll offset or focus.
  *
  * @stability experimental
  * @category combinators
@@ -382,11 +388,11 @@ interface Target {
 }
 
 interface Graph {
-  props: number
+  readonly props: number
+  /** Nodes other than the targets. */
   readonly nodes: Array<number>
   /** Parent and child tags, in pairs. */
   readonly edges: Array<number>
-  readonly targets: Map<string, Target>
   readonly sources: Array<Source>
 }
 
@@ -394,11 +400,12 @@ interface Entry {
   readonly node: NativeNode
   spec: Spec | undefined
   built: Spec | undefined
-  shape: string
+  shape: string | undefined
   graph: Graph | undefined
+  /** The value nodes of numeric leaves, by path. A rebuild keeps them. */
+  readonly targets: Map<string, Target>
   /** The view tag the graph is connected to, or `0`. */
   view: number
-  readonly running: Set<number>
 }
 
 interface Source {
@@ -408,6 +415,12 @@ interface Source {
   users: number
   x?: number | undefined
   y?: number | undefined
+}
+
+/** What the driver follows on one surface. */
+interface Driver {
+  readonly entries: Map<NativeNode, Entry>
+  readonly sources: Map<string, Source>
 }
 
 /** The part of `NativeAnimatedModule` the driver uses. */
@@ -436,8 +449,7 @@ interface AnimatedModule {
   finishOperationBatch?(): void
 }
 
-const entries = new Map<NativeNode, Entry>()
-const sources = new Map<string, Source>()
+const drivers = new WeakMap<Native.ViewHost, Driver>()
 let animated: AnimatedModule | null | undefined
 let installed = false
 let batching = false
@@ -454,35 +466,52 @@ const install = () => {
   commits.add(flush)
 }
 
-const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
+// The surface's driver, or `undefined` without a native driver.
+const driverOf = (host: Native.ViewHost): Driver | undefined => {
   // Bridgeless iOS registers the module under its TurboModule name.
   animated ??= (host.os === "ios"
     ? get<AnimatedModule>("NativeAnimatedTurboModule")
     : null) ?? get<AnimatedModule>("NativeAnimatedModule") ?? null
-  const spec = value as Spec | undefined
-  if (animated === null) {
+  if (animated === null) return undefined
+  let d = drivers.get(host)
+  if (d === undefined) {
+    drivers.set(host, d = { entries: new Map(), sources: new Map() })
+  }
+  return d
+}
+
+const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
+  let spec = value as Spec | undefined
+  if (spec !== undefined && shapeOf(spec) === "") spec = undefined
+  const d = driverOf(host)
+  if (d === undefined) {
     // Without a native driver, the view shows its targets.
     for (const key in spec) host.set(n, key, resolve(spec[key]!.value, true))
     return
   }
-  const entry = entries.get(n)
+  const entry = d.entries.get(n)
   if (entry !== undefined) {
-    // The renderer may reuse the node for an element without these keys.
+    let released = false
     for (const key in entry.spec) {
-      if (spec?.[key] === undefined) host.set(n, key, undefined)
+      if (spec?.[key] !== undefined) continue
+      host.set(n, key, undefined)
+      released = true
     }
+    // Native keeps showing the driver's last value for a key the graph no
+    // longer drives, on both platforms, until the view is deleted.
+    if (released && entry.view !== 0) host.recreate(n)
     entry.spec = spec
     return
   }
   if (spec === undefined) return
-  entries.set(n, {
+  d.entries.set(n, {
     node: n,
     spec,
     built: undefined,
-    shape: "",
+    shape: undefined,
     graph: undefined,
-    view: 0,
-    running: new Set()
+    targets: new Map(),
+    view: 0
   })
   // Fabric flattens a view with no visual props, leaving the driver nothing
   // to update.
@@ -493,15 +522,17 @@ const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
   }
 }
 
-const setSource = (n: NativeNode, name: unknown) => {
-  for (const s of sources.values()) if (s.node === n) s.node = undefined
-  if (typeof name === "string") sourceOf(name).node = n
+const setSource = (n: NativeNode, name: unknown, host: Native.ViewHost) => {
+  const d = driverOf(host)
+  if (d === undefined) return
+  for (const s of d.sources.values()) if (s.node === n) s.node = undefined
+  if (typeof name === "string") sourceOf(d, name).node = n
 }
 
-const sourceOf = (name: string): Source => {
-  let s = sources.get(name)
+const sourceOf = (d: Driver, name: string): Source => {
+  let s = d.sources.get(name)
   if (s === undefined) {
-    sources.set(name, s = { node: undefined, bound: 0, users: 0 })
+    d.sources.set(name, s = { node: undefined, bound: 0, users: 0 })
   }
   return s
 }
@@ -597,17 +628,18 @@ const topKind = (n: NativeNode): Native.ViewKind => {
   return n.kind
 }
 
-const flush = () => {
-  if (animated == null) return
-  for (const [n, e] of entries) {
+const flush = (host: Native.ViewHost) => {
+  const d = drivers.get(host)
+  if (d === undefined) return
+  for (const [n, e] of d.entries) {
     const top = topKind(n)
     // A node outside a surface or a kept child's container has been dropped.
     if (e.spec === undefined || (top !== surface && top !== container)) {
       dispose(e)
-      entries.delete(n)
+      d.entries.delete(n)
       continue
     }
-    if (e.spec !== e.built) update(e, e.spec)
+    if (e.spec !== e.built) update(d, e, e.spec)
     // The host gives a recreated view a new tag, and native drops the view
     // of a kept child that is out of the tree.
     const view = top === surface ? n.tag : 0
@@ -619,7 +651,7 @@ const flush = () => {
       e.view = view
     }
   }
-  for (const [name, s] of sources) {
+  for (const [name, s] of d.sources) {
     const top = s.node === undefined ? undefined : topKind(s.node)
     if (top !== undefined && top !== surface && top !== container) {
       s.node = undefined
@@ -629,13 +661,16 @@ const flush = () => {
       if (s.x !== undefined) native().dropAnimatedNode(s.x)
       if (s.y !== undefined) native().dropAnimatedNode(s.y)
       s.x = s.y = undefined
-      if (s.node === undefined) sources.delete(name)
+      if (s.node === undefined) d.sources.delete(name)
     }
   }
-  if (batching) {
-    batching = false
-    animated.finishOperationBatch?.()
-  }
+  if (!batching) return
+  batching = false
+  // iOS runs graph operations at the next mount, which a commit that only
+  // changes the graph doesn't make. Stopping an animation that doesn't
+  // exist runs them now.
+  if (host.os === "ios") animated!.stopAnimation(0)
+  animated!.finishOperationBatch?.()
 }
 
 const mapping = (axis: "x" | "y", tag: number) => ({
@@ -657,59 +692,76 @@ const bind = (s: Source, view: number) => {
   s.bound = view
 }
 
-const update = (e: Entry, spec: Spec) => {
+const update = (d: Driver, e: Entry, spec: Spec) => {
   e.built = spec
   const shape = shapeOf(spec)
   if (shape !== e.shape) {
-    dispose(e)
     e.shape = shape
-    e.graph = build(spec)
+    rebuild(d, e, spec)
   }
-  const targets = e.graph!.targets
+  let changed = false
   leaves(spec, (path, value, layer) => {
-    const target = targets.get(path)
-    if (target !== undefined && target.to !== value) {
-      go(
-        e,
-        target,
-        value as number,
-        layer.transition ?? (fallback ??= timing())
-      )
-    }
+    const target = e.targets.get(path)
+    if (target === undefined || target.to === value) return
+    changed = true
+    go(e, target, value as number, layer.transition ?? (fallback ??= timing()))
   })
+  // An immediate change ends at once. Report it after the commit.
+  if (changed && idle(e)) {
+    Promise.resolve().then(() => {
+      if (e.graph !== undefined && idle(e)) settle(e)
+    })
+  }
 }
 
-const build = (spec: Spec): Graph => {
+// Replaces the graph, keeping the targets that are still numeric leaves and
+// their running animations.
+const rebuild = (d: Driver, e: Entry, spec: Spec) => {
   const m = native()
-  const g: Graph = {
-    props: 0,
-    nodes: [],
-    edges: [],
-    targets: new Map(),
-    sources: []
+  release(e)
+  const kept = new Set<string>()
+  leaves(spec, (path, value) => {
+    if (typeof value === "number") kept.add(path)
+  })
+  for (const [path, t] of e.targets) {
+    if (kept.has(path)) continue
+    if (t.anim !== 0) m.stopAnimation(t.anim)
+    t.anim = 0
+    m.dropAnimatedNode(t.tag)
+    e.targets.delete(path)
   }
+  const nodes: Array<number> = []
+  const edges: Array<number> = []
+  const sources: Array<Source> = []
   const make = (config: object, inputs: ReadonlyArray<number>) => {
     const tag = lastTag += 1
     m.createAnimatedNode(tag, config)
-    g.nodes.push(tag)
+    nodes.push(tag)
     for (const input of inputs) {
       m.connectAnimatedNodes(input, tag)
-      g.edges.push(input, tag)
+      edges.push(input, tag)
     }
     return tag
   }
   const lower = (v: Value, path?: string, from?: number): number => {
     if (typeof v === "number") {
-      const value = from ?? v
-      const tag = make({ type: "value", value, offset: 0 }, [])
-      if (path !== undefined) g.targets.set(path, { tag, to: value, anim: 0 })
-      return tag
+      if (path === undefined) {
+        return make({ type: "value", value: v, offset: 0 }, [])
+      }
+      let t = e.targets.get(path)
+      if (t === undefined) {
+        const value = from ?? v
+        const tag = lastTag += 1
+        m.createAnimatedNode(tag, { type: "value", value, offset: 0 })
+        e.targets.set(path, t = { tag, to: value, anim: 0 })
+      }
+      return t.tag
     }
     switch (v._tag) {
       case "Scroll": {
-        const s = sourceOf(v.source)
+        const s = sourceOf(d, v.source)
         s.users++
-        g.sources.push(s)
+        sources.push(s)
         let tag = s[v.axis]
         if (tag === undefined) {
           tag = s[v.axis] = lastTag += 1
@@ -763,28 +815,28 @@ const build = (spec: Spec): Graph => {
     style.transform = make({ type: "transform", transforms }, moved)
   }
   const styleTag = make({ type: "style", style }, Object.values(style))
-  g.props = make({ type: "props", props: { style: styleTag } }, [styleTag])
-  return g
+  const props = make({ type: "props", props: { style: styleTag } }, [styleTag])
+  e.graph = { props, nodes, edges, sources }
 }
 
 const go = (e: Entry, t: Target, to: number, transition: Transition) => {
   const m = native()
-  if (t.anim !== 0) {
-    e.running.delete(t.anim)
-    m.stopAnimation(t.anim)
-  }
+  if (t.anim !== 0) m.stopAnimation(t.anim)
   t.to = to
   t.anim = 0
   const config = transition.config
   if (config === undefined) return m.setAnimatedNodeValue(t.tag, to)
   const id = t.anim = lastTag += 1
-  e.running.add(id)
   m.startAnimatingNode(id, t.tag, { ...config, toValue: to }, (result) => {
-    if (t.anim === id) t.anim = 0
-    if (e.running.delete(id) && result.finished && e.running.size === 0) {
-      settle(e)
-    }
+    if (t.anim !== id) return
+    t.anim = 0
+    if (result.finished && idle(e)) settle(e)
   })
+}
+
+const idle = (e: Entry): boolean => {
+  for (const t of e.targets.values()) if (t.anim !== 0) return false
+  return true
 }
 
 // Commits the end values, so Fabric's shadow tree, and a view it recreates,
@@ -800,14 +852,12 @@ const settle = (e: Entry) => {
   n.host.fire(n, "animationEnd", {})
 }
 
-const dispose = (e: Entry) => {
+// Disconnects the graph and drops its nodes, but not the targets.
+const release = (e: Entry) => {
   const g = e.graph
   if (g === undefined) return
   const m = native()
   e.graph = undefined
-  e.shape = ""
-  for (const id of e.running) m.stopAnimation(id)
-  e.running.clear()
   if (e.view !== 0) m.disconnectAnimatedNodeFromView(g.props, e.view)
   e.view = 0
   for (let i = 0; i < g.edges.length; i += 2) {
@@ -815,4 +865,16 @@ const dispose = (e: Entry) => {
   }
   for (const tag of g.nodes) m.dropAnimatedNode(tag)
   for (const s of g.sources) s.users--
+}
+
+const dispose = (e: Entry) => {
+  release(e)
+  const m = native()
+  for (const t of e.targets.values()) {
+    if (t.anim !== 0) m.stopAnimation(t.anim)
+    t.anim = 0
+    m.dropAnimatedNode(t.tag)
+  }
+  e.targets.clear()
+  e.shape = undefined
 }

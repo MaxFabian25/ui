@@ -180,14 +180,15 @@ export const mount = async <A>(
   mount: (
     container: NativeHost.NativeNode
   ) => Effect.Effect<A, never, Renderer.Renderer | Native.Host | Scope.Scope>,
-  processColor: (color: unknown) => unknown = (color) => color
+  processColor: (color: unknown) => unknown = (color) => color,
+  os: "android" | "ios" = "android"
 ) => {
   const fabric = make()
   let commits = 0
   const made = NativeHost.make({
     ui: fabric.ui,
     rootTag: 1,
-    os: "android",
+    os,
     processColor,
     onCommit: () => commits++
   })

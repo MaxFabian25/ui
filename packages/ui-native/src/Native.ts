@@ -378,6 +378,12 @@ export interface ViewHost {
   readonly fire: (node: NativeNode, event: string, payload: unknown) => void
   /** Commits props set outside a render, such as from a native callback. */
   readonly commit: () => void
+  /**
+   * Gives the node a new native view, with a new tag, at the next commit.
+   * Its descendants get new views too, and native state such as a scroll
+   * offset is lost.
+   */
+  readonly recreate: (node: NativeNode) => void
 }
 
 /**

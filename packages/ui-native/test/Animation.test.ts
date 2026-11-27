@@ -83,12 +83,47 @@ const Fade = Native.component({
           .on("animationEnd", { _tag: "Ended" }),
         Animation.style(
           { opacity: model.open ? 1 : 0 },
+          model.open
+            ? Animation.timing({ duration: 100 })
+            : Animation.immediate,
+          { opacity: 0 }
+        )
+      ),
+      // An empty style is no animation.
+      pipe(h.text("ended " + model.ended), Animation.style({}))
+    )
+})
+
+const Follow = Native.component({
+  name: "Follow",
+  model: Schema.Struct({ axis: Schema.Literals(["x", "y"]) }),
+  message: UiSchema.TaggedEnum({ Switched: {} })
+}).make({
+  init: () => ({ axis: "y" as const }),
+  update: {
+    Switched: ($) => $.evolve({ axis: (axis) => axis === "y" ? "x" : "y" })
+  },
+  view: (h, model) => {
+    const list = h.id("list")
+    const offset = Animation.scroll(list, model.axis)
+    return h.view(
+      pipe(
+        h.view.style({ height: 80 }),
+        Animation.style(
+          {
+            opacity: 1,
+            transform: [{
+              translateY: Animation.interpolate(offset, [0, 100], [0, -100])
+            }]
+          },
           Animation.timing({ duration: 100 }),
           { opacity: 0 }
         )
       ),
-      h.text("ended " + model.ended)
+      pipe(h.scroll, Animation.source(list)),
+      h.view.style({ width: 1 }).on("press", { _tag: "Switched" })
     )
+  }
 })
 
 const List = Native.component({
@@ -142,7 +177,6 @@ describe("Animation", { concurrent: false }, () => {
     await settle()
     assert.notStrictEqual(scroller().tag, old.scroller)
     assert.notStrictEqual(hero().tag, old.hero)
-    assert.strictEqual(animated.view(old.hero), undefined)
     animated.scroll(old.scroller, { y: 200 })
     assert.deepStrictEqual(animated.view(hero().tag), { opacity: 0.8 })
     animated.scroll(scroller().tag, { y: 200 })
@@ -154,8 +188,11 @@ describe("Animation", { concurrent: false }, () => {
     touch(fabric, find((n) => n.props.width === 2))
     await settle()
     assert.deepStrictEqual(animated.nodes(), before.nodes)
-    // The renderer reused the header's node, which keeps no animated style.
-    assert.isUndefined(find((n) => n.props.width === 1).props.transform)
+    // The renderer reused the header's node. Native keeps the driver's last
+    // values on a view, so the node gets a new one.
+    const reused = find((n) => n.props.width === 1)
+    assert.isUndefined(reused.props.transform)
+    assert.isUndefined(animated.view(reused.tag))
     assert.deepStrictEqual(animated.events(), before.events)
     await close()
   })
@@ -169,21 +206,79 @@ describe("Animation", { concurrent: false }, () => {
     // It mounts at `from` and animates in.
     assert.strictEqual(panel().props.opacity, 0)
     assert.strictEqual(animated.running(), 1)
+    assert.isUndefined(find((n) => n.viewName === "RCTText").props.collapsable)
 
-    // A new target interrupts the running animation without ending it.
+    // An immediate target interrupts the fade, and ends at once.
     touch(fabric, panel())
     await settle()
+    await settle()
+    assert.strictEqual(animated.running(), 0)
+    assert.deepStrictEqual(animated.view(panel().tag), { opacity: 0 })
+    assert.include(printed(), "ended 1")
+
     touch(fabric, panel())
     await settle()
     assert.strictEqual(animated.running(), 1)
     animated.finish()
     await settle()
     assert.deepStrictEqual(animated.view(panel().tag), { opacity: 1 })
-    assert.include(printed(), "ended 1")
+    assert.include(printed(), "ended 2")
     // The end value is committed, so Fabric's shadow tree agrees.
     assert.strictEqual(panel().props.opacity, 1)
 
     await close()
+    assert.strictEqual(animated.nodes(), before)
+  })
+
+  it("changes a graph without a mount on iOS, keeping a running fade", async () => {
+    animated.ios(true)
+    try {
+      const { close, fabric, find, settle } = await FakeFabric.mount(
+        (root) => Renderer.mount(Follow, {}, root),
+        undefined,
+        "ios"
+      )
+      const header = () => find((n) => n.props.height === 80)
+      const scroller = () => find((n) => n.viewName.endsWith("ScrollView"))
+      animated.progress(0.5)
+      // Following the other axis changes nothing Fabric commits.
+      const commits = fabric.calls.completeRoot
+      touch(fabric, find((n) => n.props.width === 1))
+      await settle()
+      assert.strictEqual(fabric.calls.completeRoot, commits)
+      animated.scroll(scroller().tag, { x: 30, y: 60 })
+      assert.deepStrictEqual(animated.view(header().tag), {
+        opacity: 0.5,
+        transform: [{ translateY: -30 }]
+      })
+      assert.strictEqual(animated.running(), 1)
+      await close()
+    } finally {
+      animated.ios(false)
+    }
+  })
+
+  it("follows each surface's own scroll view", async () => {
+    const before = animated.nodes()
+    const a = await FakeFabric.mount((root) => Renderer.mount(Follow, {}, root))
+    const b = await FakeFabric.mount((root) => Renderer.mount(Follow, {}, root))
+    const header = (s: typeof a) => s.find((n) => n.props.height === 80).tag
+    const scroller = (s: typeof a) =>
+      s.find((n) => n.viewName.endsWith("ScrollView")).tag
+    animated.finish()
+    animated.scroll(scroller(a), { y: 40 })
+    animated.scroll(scroller(b), { y: 10 })
+    assert.deepStrictEqual(animated.view(header(a)), {
+      opacity: 1,
+      transform: [{ translateY: -40 }]
+    })
+    await a.close()
+    animated.scroll(scroller(b), { y: 20 })
+    assert.deepStrictEqual(animated.view(header(b)), {
+      opacity: 1,
+      transform: [{ translateY: -20 }]
+    })
+    await b.close()
     assert.strictEqual(animated.nodes(), before)
   })
 })
