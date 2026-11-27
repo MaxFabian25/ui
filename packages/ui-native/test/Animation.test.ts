@@ -73,7 +73,6 @@ const Fade = Native.component({
       pipe(
         h.view.style({ height: 10 }).on("animationEnd", { _tag: "Ended" }),
         Animation.style(
-          // An empty transform is no transform.
           {
             opacity: model.open ? 1 : 0,
             transform: model.open ? [] : [{ scale: 0.5 }]
@@ -84,7 +83,6 @@ const Fade = Native.component({
           { opacity: 0 }
         )
       ),
-      // An empty style is no animation.
       pipe(h.text("ended " + model.ended), Animation.style({}))
     )
 })
@@ -226,7 +224,6 @@ describe("Animation", { concurrent: false }, () => {
       root
     ) => Renderer.mount(Fade, {}, root))
     const panel = () => find((n) => n.props.height === 10)
-    // It mounts at `from` and animates in.
     assert.strictEqual(panel().props.opacity, 0)
     assert.strictEqual(animated.running(), 1)
     assert.isUndefined(find((n) => n.viewName === "RCTText").props.collapsable)

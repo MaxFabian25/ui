@@ -127,8 +127,8 @@ export type Expression =
   }
 
 /**
- * The style `style` animates. Each transform has one key, as in a React
- * Native `transform`.
+ * Animated style values. Each transform has one key, as in a React Native
+ * `transform`.
  *
  * @stability experimental
  * @category models
@@ -382,10 +382,6 @@ export const source: {
   return self.prop("animationSource", name)
 })
 
-// The driver. It follows animated nodes across commits: it builds a node's
-// graph of native animated nodes, connects it to the node's current view
-// tag, and drops it when the node leaves the tree.
-
 type Transforms = NonNullable<Style["transform"]>
 
 interface Layer {
@@ -492,7 +488,6 @@ const install = () => {
   commits.add(flush)
 }
 
-// The surface's driver, or `undefined` without a native driver.
 const driverOf = (host: Native.ViewHost): Driver | undefined => {
   // Bridgeless iOS registers the module under its TurboModule name.
   if (animated === undefined) {
@@ -617,7 +612,7 @@ const evaluate = (v: Value): number => {
   }
 }
 
-// Calls `f` for each value in `spec`, by path: `opacity`, `transform.0.scale`.
+// Paths identify numeric targets across rebuilds: `opacity`, `transform.0.scale`.
 const leaves = (
   spec: Spec,
   f: (path: string, value: Value, layer: Layer, from?: number) => void
@@ -929,7 +924,6 @@ const release = (e: Entry) => {
   for (const s of g.sources) s.users--
 }
 
-// Stops a target's animation and drops its value node.
 const drop = (t: Target) => {
   const m = native()
   if (t.anim !== 0) m.stopAnimation(t.anim)
