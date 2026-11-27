@@ -1,4 +1,3 @@
-/* oxlint-disable unicorn/no-empty-file -- empty until the first module lands */
 /**
  * React Native controls and APIs beyond the core vocabulary.
  *
@@ -14,3 +13,19 @@
 // Hand-written barrel: `pnpm codegen` exports modules as namespaces, which
 // aren't callable. Add components with `export *` and non-component modules
 // with `export * as`, in alphabetical order.
+
+/**
+ * Animates `opacity` and `transform` on the native driver.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
+export * as Animation from "./Animation.ts"
+
+/**
+ * Animates the next layout change with React Native's `LayoutAnimation`.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
+export * as LayoutAnimation from "./LayoutAnimation.ts"

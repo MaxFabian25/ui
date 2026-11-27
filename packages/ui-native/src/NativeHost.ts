@@ -19,7 +19,14 @@
 import type * as Renderer from "@effect/ui/Renderer"
 import type * as View from "@effect/ui/View"
 import type * as Context from "effect/Context"
-import { kinds } from "./internal/kinds.ts"
+import {
+  commits,
+  container,
+  kinds,
+  layouts,
+  props,
+  surface
+} from "./internal/kinds.ts"
 import * as Native from "./Native.ts"
 
 /**
@@ -56,6 +63,11 @@ export interface UIManager {
     node: unknown,
     includeTransform: boolean
   ): ReadonlyArray<number> | null | undefined
+  configureNextLayoutAnimation(
+    config: object,
+    onEnd: () => void,
+    onFail: () => void
+  ): void
 }
 
 /**
@@ -133,14 +145,12 @@ export class NativeNode {
 }
 
 const rawText: Native.ViewKind = { viewName: "RCTRawText" }
-// Distinct references so restore can tell mounted roots from kept containers.
-const surface: Native.ViewKind = { viewName: "" }
-const container: Native.ViewKind = { viewName: "" }
 
 let lastTag = 0
 
 const isColor = /(^c|C)olor$/
 const none = {}
+const noop = () => {}
 
 /**
  * Makes a host for the surface `rootTag`, and the node its root mounts in.
@@ -190,7 +200,14 @@ export const make = (options: Options): {
   ) => {
     if (n.shadow !== undefined) ui.dispatchCommand(n.shadow, name, args)
   }
-  const view: Native.ViewHost = { os, set: setNative, color, command, fire }
+  const view: Native.ViewHost = {
+    os,
+    set: setNative,
+    color,
+    command,
+    fire,
+    commit: () => host.commit!()
+  }
   const root = new NativeNode(surface, view)
 
   const viewNameOf = (n: NativeNode): string => {
@@ -239,6 +256,8 @@ export const make = (options: Options): {
   }
 
   const unwrap = (n: NativeNode): NativeNode => n.inner ?? n
+  // The LayoutAnimation config for the next commit that changes the tree.
+  let layout: object | undefined
 
   const host: Renderer.Host<NativeNode> = {
     elements: [Native.name],
@@ -326,9 +345,18 @@ export const make = (options: Options): {
         for (let k = root.first; k !== undefined; k = k.next) {
           if (k.kind !== rawText) ui.appendChildToSet(set, build(k, rootTag))
         }
+        if (layout !== undefined) {
+          ui.configureNextLayoutAnimation(layout, noop, noop)
+        }
         ui.completeRoot(rootTag, set)
       }
+      layout = undefined
+      for (const hook of commits) hook()
       onCommit?.()
+    },
+    viewTransition(update, types) {
+      for (const type of types) layout = layouts.get(type) ?? layout
+      update()
     }
   }
   const operations: Context.Service.Shape<typeof Native.Host> = {
@@ -358,7 +386,7 @@ const markDirty = (n: NativeNode | undefined) => {
 }
 
 const setProp = (n: NativeNode, name: string, value: unknown) => {
-  const set = n.kind.props?.[name]
+  const set = n.kind.props?.[name] ?? props.get(name)
   if (set === undefined) n.host.set(n, name, value)
   else set(n, value, n.host)
 }

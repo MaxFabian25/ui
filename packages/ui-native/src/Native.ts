@@ -266,7 +266,8 @@ export interface LayoutPayload {
 /**
  * The events of a `view` and a `text`. A press ends on the element, or
  * at most 20 points outside it. `layout` fires when layout changes the
- * element's position or size.
+ * element's position or size. `animationEnd` fires when every transition
+ * `Animation.style` started on the element has reached its target.
  *
  * @stability experimental
  * @category events
@@ -275,6 +276,7 @@ export interface LayoutPayload {
 export interface ViewEvents {
   readonly press: PressPayload
   readonly layout: LayoutPayload
+  readonly animationEnd: {}
 }
 
 /**
@@ -374,6 +376,8 @@ export interface ViewHost {
   ) => void
   /** Dispatches `event` to the node's own handler, if bound. */
   readonly fire: (node: NativeNode, event: string, payload: unknown) => void
+  /** Commits props set outside a render, such as from a native callback. */
+  readonly commit: () => void
 }
 
 /**

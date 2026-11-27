@@ -1,7 +1,9 @@
 // Every export of this module is a component, so an edit to it swaps in
 // place in the dev client and keeps the count, the name and the list.
+import { Animation, LayoutAnimation } from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
 import * as UiSchema from "@effect/ui/UiSchema"
+import { pipe } from "effect/Function"
 import * as Schema from "effect/Schema"
 
 const Message = UiSchema.TaggedEnum({
@@ -45,6 +47,7 @@ export const App = Native.component({
     ClickedIncrement: ($) => $.evolve({ count: (count) => count + 1 }),
     ClickedReset: ($) => $.evolve({ count: 0, name: "" }),
     ChangedName: ($, { value }) => $.evolve({ name: value }),
+    // New rows fade in as the list makes room for them.
     ClickedAdd: ($) =>
       $.evolve({
         items: (
@@ -53,10 +56,12 @@ export const App = Native.component({
           ...items,
           `Item ${items.length + 1}: ${$.model.name || "stranger"}`
         ]
-      })
+      }).viewTransition([LayoutAnimation.easeInEaseOut])
   },
-  view: (h, model) =>
-    h.view.style({
+  view: (h, model) => {
+    const list = h.id("list")
+    const scrolled = Animation.scroll(list, "y")
+    return h.view.style({
       flex: 1,
       paddingTop: 64,
       paddingHorizontal: 24,
@@ -89,7 +94,22 @@ export const App = Native.component({
         h.text.style({ fontWeight: "bold" }).children(model.name || "stranger")
       ),
       pressable(h, Message.ClickedAdd(), "Add to list"),
-      h.scroll.style({ flex: 1 }).children(
+      pipe(h.scroll.style({ flex: 1 }), Animation.source(list)).children(
+        // A sticky header: it moves down as far as the list scrolls up, on
+        // the UI thread, and its rule fades in once the rows pass under it.
+        pipe(
+          h.view.style({ backgroundColor: "white", zIndex: 1 }),
+          Animation.style({ transform: [{ translateY: scrolled }] })
+        ).children(
+          h.text.style({ fontSize: 14, color: "#6b7280", paddingVertical: 8 })
+            .children(`${model.items.length} items`),
+          pipe(
+            h.view.style({ height: 1, backgroundColor: "#d1d5db" }),
+            Animation.style({
+              opacity: Animation.interpolate(scrolled, [0, 24], [0, 1], "clamp")
+            })
+          )
+        ),
         ...model.items.map((item) =>
           h.text.key(item).style({
             fontSize: 16,
@@ -99,4 +119,5 @@ export const App = Native.component({
         )
       )
     )
+  }
 })

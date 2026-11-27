@@ -38,6 +38,9 @@ export const make = () => {
     parents.set(child.tag, parentTag)
   }
   let committed: ReadonlyArray<ShadowNode> = []
+  // The LayoutAnimation configured for the next completeRoot, and each one's.
+  let layout: object | undefined
+  const layouts: Array<object | undefined> = []
   let handler:
     | ((handle: unknown, type: string, payload: unknown) => void)
     | undefined
@@ -108,6 +111,8 @@ export const make = () => {
       count("completeRoot")
       set.forEach(seal)
       committed = set
+      layouts.push(layout)
+      layout = undefined
     },
     registerEventHandler(h) {
       handler = h
@@ -117,12 +122,18 @@ export const make = () => {
     },
     getBoundingClientRect(node: any) {
       return rects.get(node.tag)
+    },
+    configureNextLayoutAnimation(config) {
+      count("configureNextLayoutAnimation")
+      layout = config
     }
   }
   return {
     ui,
     calls,
     commands,
+    /** The LayoutAnimation config of each completeRoot, `undefined` for none. */
+    layouts,
     /** Places the view with `tag` on screen, for hit tests and `measure`. */
     place: (n: ShadowNode, rect: readonly [number, number, number, number]) =>
       rects.set(n.tag, rect),

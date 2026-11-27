@@ -45,3 +45,7 @@ declare module "react-native/Libraries/Utilities/DevSettings" {
   }
   export default DevSettings
 }
+
+declare module "react-native/Libraries/TurboModule/TurboModuleRegistry" {
+  export const get: <T>(name: string) => T | null | undefined
+}
