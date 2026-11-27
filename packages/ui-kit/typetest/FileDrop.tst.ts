@@ -38,7 +38,7 @@ describe("FileDrop", () => {
       update: ($) => $.model,
       view: (h) =>
         FileDrop(h, {
-          props: { accept: ["image/*"], multiple: true },
+          props: { accept: ["image/*"], multiple: true, maxSize: 1024 },
           onEmit: (event) => {
             expect(event).type.toBe<FileDropEvents>()
             return event._tag === "Picked"
@@ -74,11 +74,12 @@ describe("FileDrop", () => {
       never
     >()
     expect<FileDropRejectReason>().type.toBe<
-      "too-many-files" | "invalid-type"
+      "too-many-files" | "invalid-type" | "file-too-large"
     >()
     expect<FileDropProps>().type.toBe<{
       readonly accept?: ReadonlyArray<string> | undefined
       readonly multiple?: boolean | undefined
+      readonly maxSize?: number | undefined
       readonly disabled?: boolean | undefined
     }>()
     expect<FileDropEvents>().type.toBe<

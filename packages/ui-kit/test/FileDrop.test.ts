@@ -136,6 +136,50 @@ describe("FileDrop", () => {
         )
     }))
 
+  it.effect("applies the inclusive byte limit to each picked or dropped file", () =>
+    Effect.gen(function*() {
+      const atLimit = new File(["123"], "at-limit.csv")
+      const overLimit = new File(["1234"], "over-limit.csv")
+      const wrongType = new File(["1234"], "wrong-type.txt")
+      const smaller = new File(["12"], "smaller.csv")
+      const files = [overLimit, atLimit, wrongType, smaller]
+      const scene = yield* HtmlScene.make(
+        FileDrop,
+        { accept: [".csv"], maxSize: 3, multiple: true },
+        standIn
+      )
+      const expected = [
+        { _tag: "Picked", files: [atLimit, smaller] },
+        { _tag: "Rejected", files: [wrongType], reason: "invalid-type" },
+        { _tag: "Rejected", files: [overLimit], reason: "file-too-large" }
+      ] as const
+
+      scene.drop(zone, { files }).emitted(...expected)
+      scene.click(trigger)
+        .resolve(HtmlFiles.Pick, { opened: true, files })
+        .emitted(...expected)
+
+      scene.props({ maxSize: 3 })
+        .drop(zone, { files })
+        .emitted({ _tag: "Rejected", files, reason: "too-many-files" })
+    }))
+
+  it.effect("a zero-byte limit accepts only empty files", () =>
+    Effect.gen(function*() {
+      const empty = new File([], "empty.csv")
+      const nonempty = new File(["x"], "one-byte.csv")
+      const scene = yield* HtmlScene.make(FileDrop, { maxSize: 0 }, standIn)
+
+      scene.drop(zone, { files: [empty] })
+        .emitted({ _tag: "Picked", files: [empty] })
+      scene.drop(zone, { files: [nonempty] })
+        .emitted({
+          _tag: "Rejected",
+          files: [nonempty],
+          reason: "file-too-large"
+        })
+    }))
+
   it("root accepts any element, trigger takes only button, and own attributes win", () => {
     const parts = Story.parts(FileDrop, {
       model: { dragOver: false },

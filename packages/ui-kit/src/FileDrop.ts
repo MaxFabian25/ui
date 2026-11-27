@@ -1,6 +1,6 @@
 /**
- * A headless file drop zone and picker trigger with shared `accept` and
- * `multiple` filtering, drag-over state, and `Picked` / `Rejected` events.
+ * A headless file drop zone and picker trigger with shared type, count and
+ * size limits, drag-over state, and `Picked` / `Rejected` events.
  * Values stay controlled by the consumer: keep plain facts (names, sizes) in
  * your Model and pass `File` values to Commands.
  *
@@ -36,12 +36,11 @@
  *
  * 1. Empty batches (dismissed or blocked pickers, empty drops) emit nothing.
  * 2. When `multiple` is not `true` and more than one file arrives, the whole
- *    raw batch emits `Rejected` with `reason: "too-many-files"` before type
- *    filtering, and no `Picked`.
- * 3. Otherwise files are split by `accept`: matching files emit `Picked`, and
- *    non-matching files emit `Rejected` with `reason: "invalid-type"`. On a
- *    mixed batch, `Picked` emits first so clearing an error on `Picked` and
- *    setting it on `Rejected` shows the rejection.
+ *    batch emits a single `Rejected` with `reason: "too-many-files"`.
+ * 3. Otherwise each file is checked against `accept`, then `maxSize`. Accepted
+ *    files emit `Picked` first. Files of the wrong type emit one `Rejected`
+ *    with `reason: "invalid-type"`. Oversized files of an accepted type emit
+ *    one `Rejected` with `reason: "file-too-large"`. Each group keeps input order.
  *
  * **With `Field`, `Fieldset` and `Form`**
  *
@@ -123,6 +122,8 @@ import { flag } from "./internal/attributes.ts"
  *   empty allows every file.
  * - `multiple`: allows more than one file per drop or pick (`false` by
  *   default).
+ * - `maxSize`: maximum bytes per file, inclusive. Omit for no size limit.
+ *   A limit of zero accepts only empty files.
  * - `disabled`: disables `trigger`, sets `data-disabled`, hides
  *   `data-drag-over` and ignores drags, drops and picks. `root` keeps its drop
  *   target so the browser does not open a dropped file in the tab.
@@ -134,6 +135,7 @@ import { flag } from "./internal/attributes.ts"
 export const FileDropProps = Schema.Struct({
   accept: Schema.optional(Schema.Array(Schema.String)),
   multiple: Schema.optional(Schema.Boolean),
+  maxSize: Schema.optional(Schema.Natural),
   disabled: Schema.optional(Schema.Boolean)
 })
 
@@ -155,7 +157,8 @@ export type FileDropProps = typeof FileDropProps.Type
  */
 export const FileDropRejectReason = Schema.Literals([
   "too-many-files",
-  "invalid-type"
+  "invalid-type",
+  "file-too-large"
 ])
 
 /**
@@ -176,7 +179,7 @@ const FileArray = Schema.Array(FileSchema)
 
 /**
  * Events a `FileDrop` emits: `Picked` for accepted files and `Rejected` for
- * files rejected for count or type.
+ * files rejected for count, type or size.
  *
  * @stability experimental
  * @category schemas
@@ -239,22 +242,37 @@ const classify = (
   const tokens = (props.accept ?? [])
     .map((token) => token.trim().toLowerCase())
     .filter((token) => token !== "")
-  const allowed = (file: File): boolean => {
+  const accepted: Array<File> = []
+  const invalidType: Array<File> = []
+  const tooLarge: Array<File> = []
+  for (const file of files) {
     const name = file.name.toLowerCase()
     const mime = mimeOf(file)
-    return tokens.length === 0 ||
-      tokens.some((token) => matches(name, mime, token))
+    if (
+      tokens.length > 0 && !tokens.some((token) => matches(name, mime, token))
+    ) {
+      invalidType.push(file)
+    } else if (props.maxSize !== undefined && file.size > props.maxSize) {
+      tooLarge.push(file)
+    } else {
+      accepted.push(file)
+    }
   }
-  const accepted = files.filter(allowed)
-  const rejected = files.filter((file) => !allowed(file))
-  return [
-    ...(accepted.length > 0
-      ? [FileDropEvents.Picked({ files: accepted })]
-      : []),
-    ...(rejected.length > 0
-      ? [FileDropEvents.Rejected({ files: rejected, reason: "invalid-type" })]
-      : [])
-  ]
+  const events: Array<FileDropEvents> = []
+  if (accepted.length > 0) {
+    events.push(FileDropEvents.Picked({ files: accepted }))
+  }
+  if (invalidType.length > 0) {
+    events.push(
+      FileDropEvents.Rejected({ files: invalidType, reason: "invalid-type" })
+    )
+  }
+  if (tooLarge.length > 0) {
+    events.push(
+      FileDropEvents.Rejected({ files: tooLarge, reason: "file-too-large" })
+    )
+  }
+  return events
 }
 
 /**
