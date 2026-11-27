@@ -1,4 +1,10 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui"
+import {
+  Command,
+  Component,
+  type MessageLog,
+  Subscription,
+  UiSchema
+} from "@effect/ui"
 import { Case, Locator, Play, TestHost } from "@effect/ui/testing"
 import { assert, it } from "@effect/vitest"
 import {
@@ -308,5 +314,71 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         view: (h) => h.el("p")
       })
       assert.isNull(Case.make(Nullable, { empty: { props: null } }).empty.props)
+    }))
+
+  it.effect("root.instance finds mounted nested children and dispatches messages to them", () =>
+    Effect.gen(function*() {
+      const ChildMessage = UiSchema.TaggedEnum({
+        Renamed: { title: Schema.String }
+      })
+      const Child = Component.define({
+        name: "Child",
+        props: Schema.Struct({ initial: Schema.String }),
+        model: Schema.String,
+        message: ChildMessage
+      }).make({
+        init: ($) => $.props.initial,
+        update: (_, { title }) => title,
+        view: (h, title) => h.el("span", title)
+      })
+
+      const ParentMessage = UiSchema.TaggedEnum({
+        Removed: { key: Schema.String }
+      })
+      const Parent = Component.define({
+        name: "Parent",
+        model: Schema.Array(Schema.String),
+        message: ParentMessage
+      }).make({
+        init: (): ReadonlyArray<string> => ["a", "b"],
+        update: ($, { key }) => $.model.filter((item) => item !== key),
+        view: (h, items) =>
+          h.el(
+            "div",
+            items.map((key) => Child(h, { key, props: { initial: key } }))
+          )
+      })
+
+      const root = yield* TestHost.mount(Parent, {})
+      yield* TestHost.settle
+
+      const mounted = root.log().filter(
+        (entry): entry is MessageLog.Mounted => entry._tag === "Mounted"
+      )
+      const childBEntry = mounted.find(
+        (entry) => entry.path === "/Parent/Child[b]"
+      )!
+      const childB = root.instance(childBEntry.instance)
+      assert.isDefined(childB)
+      assert.strictEqual(childB!.path, "/Parent/Child[b]")
+      assert.strictEqual(childB!.component, "Child")
+      assert.strictEqual(childB!.message, ChildMessage)
+      assert.isUndefined(root.instance(999_999))
+
+      const dispatched = yield* childB!.dispatch(
+        ChildMessage.Renamed({ title: "beta" })
+      )
+      assert.strictEqual(dispatched._tag, "Updated")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "abeta")
+
+      // Unmounting the child removes it from root.instance and marks old handles closed.
+      root.send(ParentMessage.Removed({ key: "b" }))
+      yield* TestHost.settle
+      assert.isUndefined(root.instance(childBEntry.instance))
+      assert.deepStrictEqual(
+        yield* childB!.dispatch(ChildMessage.Renamed({ title: "stale" })),
+        { _tag: "Ignored", reason: "closed" }
+      )
     }))
 })

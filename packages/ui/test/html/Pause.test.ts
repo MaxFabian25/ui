@@ -9,7 +9,7 @@ import {
 } from "@effect/ui"
 import { BrowserHost, Canvas, Html } from "@effect/ui/html"
 import { expect, it } from "@effect/vitest"
-import { Effect, Exit, Schema } from "effect"
+import { Effect, Exit, Layer, Schema } from "effect"
 
 const tick = Effect.promise(() =>
   new Promise<void>((resolve) => setTimeout(resolve, 30))
@@ -561,4 +561,45 @@ it.effect("instanceAt resolves the instance whose view wrote a node, within its 
     yield* roots[1]!.pause(() => ({ model: 0 }))
     expect(paths([plain.nextElementSibling!.firstChild!])).toEqual([undefined])
     yield* roots[1]!.resume
+  }).pipe(Effect.scoped))
+
+it.effect("fanoutControllables and layerControllables compose multiple Controllables without overwriting", () =>
+  Effect.gen(function*() {
+    const events: Array<string> = []
+    const upstreamRoots: Array<BrowserHost.Controllable> = []
+    const downstreamRoots: Array<BrowserHost.Controllable> = []
+
+    const upstream = Layer.succeed(BrowserHost.Controllables, {
+      register: (root) => {
+        upstreamRoots.push(root)
+        events.push(`register:upstream:${root.path}`)
+        return () => {
+          events.push(`unregister:upstream:${root.path}`)
+        }
+      }
+    })
+    const downstream = BrowserHost.layerControllables({
+      register: (root) => {
+        downstreamRoots.push(root)
+        events.push(`register:downstream:${root.path}`)
+        return () => {
+          events.push(`unregister:downstream:${root.path}`)
+        }
+      }
+    }).pipe(Layer.provide(upstream))
+
+    const { app } = yield* place()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(downstream),
+      Effect.scoped
+    )
+
+    expect(upstreamRoots.map((root) => root.path)).toEqual(["/Counter"])
+    expect(downstreamRoots.map((root) => root.path)).toEqual(["/Counter"])
+    expect(events).toEqual([
+      "register:upstream:/Counter",
+      "register:downstream:/Counter",
+      "unregister:downstream:/Counter",
+      "unregister:upstream:/Counter"
+    ])
   }).pipe(Effect.scoped))

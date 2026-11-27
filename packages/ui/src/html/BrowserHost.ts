@@ -1156,6 +1156,62 @@ export const Controllables: Context.Reference<Controllables> = Context
     { defaultValue: () => defaultControllables }
   )
 
+/**
+ * Registers each mounted `Controllable` root with every given `Controllables`
+ * service, and unregisters in reverse order when the root unmounts.
+ *
+ * **Details**
+ *
+ * Two Layers that each provide `Controllables` directly overwrite one another,
+ * with the later Layer winning. Combine multiple `Controllables` services with
+ * `fanoutControllables`, or use `layerControllables` to chain onto an upstream
+ * `Controllables` such as `DevTools.layer`.
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.1.0
+ */
+export const fanoutControllables = (
+  targets: ReadonlyArray<Controllables>
+): Controllables => {
+  const active = targets.filter((target) => target !== defaultControllables)
+  if (active.length === 0) return defaultControllables
+  if (active.length === 1) return active[0]!
+  return {
+    register: (root) => {
+      const unregisters = active.map((target) => target.register(root))
+      return () => {
+        for (let i = unregisters.length - 1; i >= 0; i--) {
+          unregisters[i]!()
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Provides a `Controllables` service that fans out to both any upstream
+ * `Controllables` already in context and the given `controllables`.
+ *
+ * **Details**
+ *
+ * Providing this Layer over another `Controllables` Layer such as
+ * `DevTools.layer` keeps both registered for every mounted root without
+ * overwriting the upstream service.
+ *
+ * @stability experimental
+ * @category layers
+ * @since 0.1.0
+ */
+export const layerControllables = (
+  controllables: Controllables
+): Layer.Layer<never> =>
+  Layer.effect(
+    Controllables,
+    Effect.map(Controllables, (upstream) =>
+      fanoutControllables([upstream, controllables]))
+  )
+
 // `showModal()` makes everything outside the dialog inert, DevTools included, while the copy's own `inert`
 // leaves the dialog unusable, and an auto popover shown in the copy would close the live page's. Both are
 // shown as manual popovers: in the top layer, with no effect on the rest of the page.

@@ -666,6 +666,56 @@ export const layer = (options?: {
   }))
 
 /**
+ * An instance of a mounted `Root`, which a test or tool can inspect and send a
+ * message to.
+ *
+ * **Details**
+ *
+ * `dispatch` sends the message as the root's `send` does: the `Update` it logs
+ * has the source `{ _tag: "Dispatch" }`, and it completes with a `Dispatched`
+ * describing what happened. Run `TestHost.settle` afterwards to drain any
+ * Commands, Subscriptions or render flushes it started.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface ControlledInstance {
+  /** The number the instance's `MessageLog` entries carry. */
+  readonly instance: number
+  readonly path: string
+  /** The component's name. */
+  readonly component: string
+  /** The component's `message` Schema. */
+  readonly message: Schema.Top
+  /** Sends a message to the instance as a dispatch, and tells what happened. */
+  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
+}
+
+/**
+ * What `ControlledInstance.dispatch` did.
+ *
+ * **Details**
+ *
+ * `Updated` has the seq of the `Update` entry it logged, and `Failed` the seq
+ * of the `Failed` entry, when `update` threw. `Ignored` ran no `update`,
+ * because the instance had closed, was waiting to adopt the server's nodes or
+ * the root was frozen, or it ran one that returned nothing, which is
+ * `unchanged`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export type Dispatched =
+  | { readonly _tag: "Updated"; readonly seq: number }
+  | { readonly _tag: "Failed"; readonly seq: number }
+  | {
+    readonly _tag: "Ignored"
+    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+  }
+
+/**
  * A tree mounted on `TestHost`'s scheduler, whatever host renders it: what
  * a test reads and drives without looking at nodes.
  *
@@ -689,6 +739,11 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
   readonly send: (message: Msg) => void
   /** Gives the root new props without remounting. */
   readonly setProps: (props: Props) => void
+  /**
+   * The instance of this root with this `instance` number (the number its
+   * `MessageLog` entries carry), while it is mounted.
+   */
+  readonly instance: (instance: number) => ControlledInstance | undefined
   /** The events the root delivered, in order, as a parent's `onEmit` gets them. */
   readonly emitted: ReadonlyArray<Events>
   /** This mount's log entries, oldest first. */
@@ -883,6 +938,16 @@ export const register = (
       model: root.model,
       send: root.send,
       setProps: root.setProps,
+      instance: (born) => {
+        const inst = root.find(born)
+        return inst === undefined ? undefined : {
+          instance: born,
+          path: inst.path,
+          component: inst.component.definition.name,
+          message: inst.component.definition.message,
+          dispatch: (message) => root.dispatch(inst, message)
+        }
+      },
       emitted,
       log: entries,
       pending,
