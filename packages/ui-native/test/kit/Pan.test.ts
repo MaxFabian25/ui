@@ -123,14 +123,14 @@ describe("Pan", { concurrent: false }, () => {
     // B's touch starts before the cancel of A's, which waits for a microtask.
     a.made.host.remove(a.made.root.first!)
     b.fabric.emit(b.text, "topTouchStart", at(10, 0))
-    assert.deepStrictEqual(a.fabric.responders, [
-      [a.pan.tag, true, true],
-      [a.pan.tag, false, true]
-    ])
     // A late native cancel on A's removed view isn't B's.
     a.fabric.emit(a.text, "topTouchCancel", {})
     b.fabric.emit(b.text, "topTouchEnd", at(10, 10, false))
     await b.settle()
+    assert.deepStrictEqual(a.fabric.responders, [
+      [a.pan.tag, true, true],
+      [a.pan.tag, false, true]
+    ])
     assert.deepStrictEqual(b.log(), ["in", "press"])
   })
 
