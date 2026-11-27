@@ -37,11 +37,9 @@ const longPressSlop = 10
 
 const none: PressOptions = {}
 
-// The one touch's press: its node, options and on-screen rect.
 let owner: NativeNode | undefined
 let options = none
 let rect: ReadonlyArray<number> | null | undefined
-// Whether the press shows the Android ripple.
 let ripple = false
 let inside = false
 let x0 = 0
@@ -58,7 +56,6 @@ const flush = () => {
   out?.()
 }
 
-// Shows the pressed style, or the rendered one again, from the next commit.
 // Only `pending` changes, so a render never sees the pressed values.
 const paint = (n: NativeNode, style: ViewStyle | undefined, on: boolean) => {
   if (style === undefined || n.shadow === undefined) return
@@ -80,7 +77,7 @@ const send = (
   style: ViewStyle | undefined
 ) => {
   fire(n, event, { x, y })
-  // After the render a message schedules, which commits the style too.
+  // Commit after any render scheduled by the handler so it includes the pressed style.
   if (style !== undefined) queueMicrotask(n.host.commit)
 }
 
@@ -100,7 +97,6 @@ const activate = (n: NativeNode, x: number, y: number) => {
   send(n, "pressIn", x, y, style)
 }
 
-// Taking the touch away unpresses at once.
 const deactivate = (n: NativeNode, x: number, y: number, now = false) => {
   inside = false
   const style = options.pressedStyle
@@ -148,7 +144,7 @@ export const press: Recognizer = (phase, target, payload) => {
     }
     return
   }
-  // A press out held back goes before whatever takes the touch.
+  // Flush delayed pressOut before another gesture takes ownership.
   if (phase > 2) flush()
   const n = owner
   if (n === undefined) return

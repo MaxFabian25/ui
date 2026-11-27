@@ -16,9 +16,10 @@
  *
  * A touch that starts on the element presses it, unless a pressable inside
  * it takes the touch first. `onPressIn` fires when the touch starts and
- * `onPressOut` when it ends, is cancelled or moves out of the element, at
- * least 130 ms later. `onPress` fires when the touch ends on the element,
- * unless `onLongPress` fired first, which it does after 500 ms in place.
+ * `onPressOut` when it ends or moves out of the element, delayed until the
+ * press has lasted 130 ms. Cancellation sends `onPressOut` immediately.
+ * `onPress` fires when the touch ends on the element, unless `onLongPress`
+ * fired first, which it does after 500 ms in place.
  * Moving back in presses the element again.
  *
  * The touch may end up to `pressRetentionOffset` outside the element, 20

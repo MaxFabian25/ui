@@ -230,8 +230,7 @@ const ready = (n: NativeNode) => {
     : Math.hypot(x, y) >= threshold
 }
 
-// Whether `n` is a pan with this `capture` that takes the touch now. The
-// owner is cancelled first: another pan, or the press, with `payload`.
+// Cancel the previous owner before sending the new owner's panStart message.
 const take = (
   n: NativeNode,
   capture: boolean,
@@ -252,7 +251,6 @@ const take = (
   return owner === n
 }
 
-// Asks the pans with `capture` from `n` out, outermost first.
 const capture = (n: NativeNode | undefined, payload: TouchPayload): boolean =>
   n !== undefined && (capture(n.parent, payload) || take(n, true, payload))
 
@@ -269,8 +267,6 @@ const ask = (
   }
 }
 
-// Gets each touch before the press recognizer, and passes on what no pan
-// owns.
 const pan: Recognizer = (phase, n, payload) => {
   if (phase < 2) {
     const { x, y } = pointOf(payload)
@@ -282,7 +278,7 @@ const pan: Recognizer = (phase, n, payload) => {
       g.dx = g.dy = 0
       g.vx = g.vy = 0
     } else if (count === g.numberActiveTouches) {
-      // A finger going down or lifting changes the point, but moves nothing.
+      // Ignore coordinate jumps caused by a finger joining or leaving the gesture.
       if (now > t) {
         g.vx = (x - g.moveX) / (now - t)
         g.vy = (y - g.moveY) / (now - t)

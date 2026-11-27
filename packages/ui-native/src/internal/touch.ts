@@ -152,7 +152,6 @@ export const fire = (
 // When each scroll view stopped coasting, or `Infinity` while it coasts.
 const coasting = new WeakMap<NativeNode, number>()
 
-// Where the touch being recognized started, and whether a scroll view has it.
 let target: NativeNode | undefined
 let taken = false
 // The target of a touch whose element was removed, until it is cancelled.
