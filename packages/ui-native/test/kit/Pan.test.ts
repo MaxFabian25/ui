@@ -1,4 +1,5 @@
-import { Pan, Pressable } from "@effect/ui-native/kit"
+import { Pan } from "@effect/ui-native/kit/Pan"
+import { Pressable } from "@effect/ui-native/kit/Pressable"
 import * as Native from "@effect/ui-native/Native"
 import * as Renderer from "@effect/ui/Renderer"
 import * as UiSchema from "@effect/ui/UiSchema"
