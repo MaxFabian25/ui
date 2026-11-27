@@ -148,6 +148,8 @@ export const press: Recognizer = (phase, target, payload) => {
     }
     return
   }
+  // A press out held back goes before whatever takes the touch.
+  if (phase > 2) flush()
   const n = owner
   if (n === undefined) return
   if (phase === 1) {
@@ -163,7 +165,7 @@ export const press: Recognizer = (phase, target, payload) => {
   if (phase > 2) return deactivate(n, x0, y0, true)
   deactivate(n, x, y)
   if (
-    under(target, n) &&
+    under(target, n) && within(rect, x, y, ...(options.retention ?? [])) &&
     !(longPressed && n.events?.handlers.longPress !== undefined)
   ) {
     if (options.sound && n.host.os === "android") {

@@ -26,7 +26,8 @@
  * `onPressOut` and a `Pan` gets `onCancel`, before `onStart`.
  *
  * A scroll view that starts scrolling under a cancelable `Pan` takes the
- * touch, and the `Pan` gets `onCancel`. A native cancel always ends it.
+ * touch, and the `Pan` gets `onCancel`. A native cancel always ends it,
+ * and so does removing the element.
  *
  * With `blockNative`, the default, the owner stops the native views inside
  * it from handling the touch, and on Android stops a scroll view around it
@@ -97,7 +98,8 @@ export interface PanProps {
  *
  * - `x0`, `y0`: where the touch started.
  * - `moveX`, `moveY`: where it is.
- * - `dx`, `dy`: how far it moved since it started.
+ * - `dx`, `dy`: how far it moved since it started. A finger going down
+ *   or lifting doesn't move it.
  * - `vx`, `vy`: its speed at the last move, in points per millisecond.
  * - `numberActiveTouches`: the fingers down.
  *
@@ -273,20 +275,25 @@ const pan: Recognizer = (phase, n, payload) => {
   if (phase < 2) {
     const { x, y } = pointOf(payload)
     const now = payload?.touches?.[0]?.timestamp ?? Date.now()
+    const count = payload?.touches?.length ?? 0
     if (phase === 0) {
       g.x0 = x
       g.y0 = y
+      g.dx = g.dy = 0
       g.vx = g.vy = 0
-    } else if (now > t) {
-      g.vx = (x - g.moveX) / (now - t)
-      g.vy = (y - g.moveY) / (now - t)
+    } else if (count === g.numberActiveTouches) {
+      // A finger going down or lifting changes the point, but moves nothing.
+      if (now > t) {
+        g.vx = (x - g.moveX) / (now - t)
+        g.vy = (y - g.moveY) / (now - t)
+      }
+      g.dx += x - g.moveX
+      g.dy += y - g.moveY
     }
     t = now
     g.moveX = x
     g.moveY = y
-    g.dx = x - g.x0
-    g.dy = y - g.y0
-    g.numberActiveTouches = payload?.touches?.length ?? 0
+    g.numberActiveTouches = count
     if (phase === 0) {
       const press = pressed(n)
       from = press ?? n
@@ -298,10 +305,13 @@ const pan: Recognizer = (phase, n, payload) => {
     if (owner !== undefined) {
       return phase === 1 && fire(owner, "pan", { ...g })
     }
-  } else if (owner !== undefined) {
-    if (phase === 4 && props(owner).cancelable === false) return false
-    if (phase === 2) g.numberActiveTouches = 0
-    return end(phase === 2 ? "panEnd" : "panCancel")
+  } else {
+    from = undefined
+    if (owner !== undefined) {
+      if (phase === 4 && props(owner).cancelable === false) return false
+      if (phase === 2) g.numberActiveTouches = 0
+      return end(phase === 2 ? "panEnd" : "panCancel")
+    }
   }
   return touch.press(phase, n, payload)
 }

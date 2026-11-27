@@ -96,10 +96,9 @@ describe("Pressable", { concurrent: false }, () => {
     fabric.emit(text, "topTouchStart", at(10, true))
     await sleep(50)
     fabric.emit(text, "topTouchEnd", at(10, false))
-    // Moving out unpresses, and the press doesn't end on the row.
+    // Ending outside the row doesn't press it.
     fabric.emit(text, "topTouchStart", at(10, true))
-    fabric.emit(text, "topTouchMove", at(150, true))
-    fabric.emit(text, "topTouchEnd", at(10, false))
+    fabric.emit(text, "topTouchEnd", at(150, false))
     await sleep(150)
     assert.deepStrictEqual(log().slice(3), ["in", "long", "out", "in", "out"])
   })

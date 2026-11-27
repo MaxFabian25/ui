@@ -24,7 +24,8 @@
  * The touch may end up to `pressRetentionOffset` outside the element, 20
  * points on each side by default, and `hitSlop` grows the area a touch
  * can start in. A scroll view that starts scrolling, a `Pan` that takes the
- * touch, or a native cancel ends the press without `onPress`.
+ * touch, a native cancel or removing the element ends the press without
+ * `onPress`.
  *
  * `pressedStyle` is shown while the element is pressed, without a message
  * or a render. To change anything else while pressed, such as children,

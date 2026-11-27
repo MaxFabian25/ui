@@ -20,7 +20,7 @@ import type * as Renderer from "@effect/ui/Renderer"
 import type * as Context from "effect/Context"
 import { flushInputs, kinds } from "./internal/kinds.ts"
 import { isColor, markDirty, mounted, surface } from "./internal/node.ts"
-import { fire, rectOf, route } from "./internal/touch.ts"
+import { drop, fire, rectOf, route } from "./internal/touch.ts"
 import * as Native from "./Native.ts"
 
 /**
@@ -335,6 +335,18 @@ export const make = (options: Options): {
 
   const contentOf = (n: NativeNode): NativeNode => n.inner ?? n
 
+  const unlink = (n: NativeNode) => {
+    const parent = n.parent
+    if (parent === undefined) return
+    if (n.kind.attach !== undefined) detach(host.parentOf(n)!, n)
+    if (n.prev === undefined) parent.first = n.next
+    else n.prev.next = n.next
+    if (n.next === undefined) parent.last = n.prev
+    else n.next.prev = n.prev
+    n.parent = n.prev = n.next = undefined
+    parent.kidsChanged = true
+    markDirty(parent)
+  }
   const host: Renderer.Host<NativeNode> = {
     elements: [Native.name],
     controlled: new Set(["value"]),
@@ -368,7 +380,7 @@ export const make = (options: Options): {
       setProp(n, name, value)
     },
     insertBefore(parent, n, ref) {
-      if (n.parent !== undefined) host.remove(n)
+      if (n.parent !== undefined) unlink(n)
       if (n.kind.attach !== undefined) attach(parent, n)
       parent = contentOf(parent)
       const prev = ref === undefined ? parent.last : ref.prev
@@ -383,16 +395,8 @@ export const make = (options: Options): {
       markDirty(parent)
     },
     remove(n) {
-      const parent = n.parent
-      if (parent === undefined) return
-      if (n.kind.attach !== undefined) detach(host.parentOf(n)!, n)
-      if (n.prev === undefined) parent.first = n.next
-      else n.prev.next = n.next
-      if (n.next === undefined) parent.last = n.prev
-      else n.next.prev = n.prev
-      n.parent = n.prev = n.next = undefined
-      parent.kidsChanged = true
-      markDirty(parent)
+      drop(n)
+      unlink(n)
     },
     parentOf(n) {
       const parent = n.parent
@@ -469,7 +473,8 @@ const listen = (ui: UIManager) => {
   if (listening.has(ui)) return
   listening.add(ui)
   ui.registerEventHandler((handle, type, payload) => {
-    if (!(handle instanceof NativeNode) || route(handle, type, payload)) return
+    if (!(handle instanceof NativeNode)) return
+    route(handle, type, payload)
     const hook = handle.kind.events?.[type]
     // Strip Fabric's "top" prefix: topLayout -> layout.
     if (hook === undefined) {

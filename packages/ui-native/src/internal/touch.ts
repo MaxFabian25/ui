@@ -156,8 +156,8 @@ let target: NativeNode | undefined
 let taken = false
 
 /**
- * Routes touch and scroll events to the recognizer, and returns whether
- * the event was a touch.
+ * Routes touch and scroll events to the recognizer. The events still reach
+ * the target's hooks and handlers.
  *
  * **Details**
  *
@@ -169,14 +169,14 @@ let taken = false
  *
  * @internal
  */
-export const route = (n: NativeNode, type: string, payload: any): boolean => {
+export const route = (n: NativeNode, type: string, payload: any): void => {
   if (!type.startsWith("topTouch")) {
     if (type === "topMomentumScrollBegin") coasting.set(n, Infinity)
     else if (type === "topMomentumScrollEnd") coasting.set(n, Date.now())
     else if (type === "topScrollBeginDrag" && !taken && under(target, n)) {
       taken = recognize(4, n, payload) !== false
     }
-    return false
+    return
   }
   let phase: Phase = 0
   if (target !== undefined) {
@@ -191,13 +191,27 @@ export const route = (n: NativeNode, type: string, payload: any): boolean => {
     for (let p: NativeNode | undefined = n; p !== undefined; p = p.parent) {
       if (now - coasting.get(p)! < 16) taken = true
     }
-  } else return true
+  } else return
   if (!taken) recognize(phase, n, payload)
   if (phase > 1) {
     target = undefined
     taken = false
   }
-  return true
+}
+
+/**
+ * Cancels the touch when `n`, which is leaving the tree, holds its target.
+ * Native may never end a touch on a removed view. The cancel runs after the
+ * render that removes it, and the next touch starts afresh.
+ *
+ * @internal
+ */
+export const drop = (n: NativeNode) => {
+  const t = target
+  if (t === undefined || !under(t, n)) return
+  if (!taken) queueMicrotask(() => recognize(3, t, {}))
+  target = undefined
+  taken = false
 }
 
 const recognize: Recognizer = (phase, n, payload) =>

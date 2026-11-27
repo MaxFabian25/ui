@@ -378,10 +378,12 @@ describe("NativeHost", () => {
   })
 
   it("renders a view another module defines, and sends its events only to it", () => {
+    const fired: Array<unknown> = []
     Native.defineView(() => new Native.Element("toggle"), {
       viewName: (_, host) => host.os === "ios" ? "RCTSwitch" : "AndroidSwitch",
       defaults: { enabled: true, thumbTintColor: 0x7fff0000 },
-      props: { checked: (n, value, host) => host.set(n, "value", value) }
+      props: { checked: (n, value, host) => host.set(n, "value", value) },
+      events: { topTouchMove: (_, payload) => fired.push(["hook", payload]) }
     })
     const fabric = FakeFabric.make()
     const { host, root } = NativeHost.make({
@@ -390,7 +392,6 @@ describe("NativeHost", () => {
       os: "ios",
       processColor: (c) => `processed ${c}`
     })
-    const fired: Array<unknown> = []
     const dispatch = (name: string, handler: unknown, payload: unknown) =>
       fired.push([name, handler, payload]) > 0
     const box = host.createElement("view")
@@ -417,7 +418,12 @@ describe("NativeHost", () => {
     assert.strictEqual(shadow().props.thumbTintColor, 0x7fff0000)
 
     fabric.emit(shadow(), "topValueChange", { value: false })
-    assert.deepStrictEqual(fired, [["valueChange", "toggle", { value: false }]])
+    // The touch recognizer doesn't hide touches from a kind's hooks.
+    fabric.emit(shadow(), "topTouchMove", { touches: [] })
+    assert.deepStrictEqual(fired, [
+      ["valueChange", "toggle", { value: false }],
+      ["hook", { touches: [] }]
+    ])
 
     host.setEvents(toggle, {}, dispatch, {})
     host.setProp(toggle, "enabled", false)
@@ -431,7 +437,7 @@ describe("NativeHost", () => {
       value: true
     })
     fabric.emit(shadow(), "topValueChange", { value: true })
-    assert.strictEqual(fired.length, 1)
+    assert.strictEqual(fired.length, 2)
   })
 
   it("hands a wrapped node's layout from one wrapper kind to another", () => {

@@ -42,7 +42,7 @@ const make = (cancelable: boolean) =>
             onPress: got("press"),
             onPressIn: got("in"),
             onPressOut: got("out")
-          }).children(h.text("Row"))
+          }).style({ padding: 2 }).children(h.text("Row"))
         )
       )
   })
@@ -59,6 +59,12 @@ const setup = async (cancelable: boolean) => {
   const text = mounted.find(FakeFabric.byText("Row"))
   const pan = mounted.find((n) => n.props.padding === 1)
   const scroll = mounted.find(FakeFabric.byName("RCTScrollView"))
+  mounted.fabric.place(mounted.find((n) => n.props.padding === 2), [
+    0,
+    0,
+    100,
+    40
+  ])
   return { ...mounted, text, pan, scroll, log: () => mounted.root.model()!.log }
 }
 
@@ -67,10 +73,11 @@ describe("Pan", { concurrent: false }, () => {
   it("takes the touch from a Pressable once it moves along its axis, and follows it", async () => {
     const { fabric, log, pan, settle, text } = await setup(true)
     fabric.emit(text, "topTouchStart", at(10, 0))
-    // Across the axis, then too short, then refused by onStart.
-    fabric.emit(text, "topTouchMove", at(10, 10, true, 40))
-    fabric.emit(text, "topTouchMove", at(15, 20))
-    fabric.emit(text, "topTouchMove", at(40, 30, true, 12))
+    // Too short, then refused by onStart, then across the axis and out of
+    // the row, which holds back its press out.
+    fabric.emit(text, "topTouchMove", at(15, 10))
+    fabric.emit(text, "topTouchMove", at(40, 20, true, 12))
+    fabric.emit(text, "topTouchMove", at(10, 30, true, 100))
     fabric.emit(text, "topTouchMove", at(60, 40))
     fabric.emit(text, "topTouchMove", at(70, 50))
     fabric.emit(text, "topTouchEnd", at(70, 60, false))
@@ -87,6 +94,41 @@ describe("Pan", { concurrent: false }, () => {
       [pan.tag, true, true],
       [pan.tag, false, true]
     ])
+  })
+
+  it("doesn't count a finger going down or lifting as a move", async () => {
+    const { fabric, log, settle, text } = await setup(true)
+    const one = { pageX: 10, pageY: 10, timestamp: 0 }
+    const two = { pageX: 110, pageY: 10, timestamp: 0 }
+    fabric.emit(text, "topTouchStart", {
+      touches: [one],
+      changedTouches: [one]
+    })
+    fabric.emit(text, "topTouchStart", {
+      touches: [one, two],
+      changedTouches: [two]
+    })
+    fabric.emit(text, "topTouchEnd", { touches: [two], changedTouches: [one] })
+    fabric.emit(text, "topTouchMove", at(130, 10))
+    fabric.emit(text, "topTouchEnd", at(130, 20, false))
+    await settle()
+    assert.deepStrictEqual(log(), ["in", "out", "start 20", "move 20", "end 2"])
+  })
+
+  it("ends a touch whose element leaves, without taking the next one", async () => {
+    const a = await setup(true)
+    a.fabric.emit(a.text, "topTouchStart", at(10, 0))
+    a.fabric.emit(a.text, "topTouchMove", at(30, 10))
+    await a.close()
+    assert.deepStrictEqual(a.fabric.responders, [
+      [a.pan.tag, true, true],
+      [a.pan.tag, false, true]
+    ])
+    const b = await setup(true)
+    b.fabric.emit(b.text, "topTouchStart", at(10, 0))
+    b.fabric.emit(b.text, "topTouchEnd", at(10, 10, false))
+    await b.settle()
+    assert.deepStrictEqual(b.log(), ["in", "press"])
   })
 
   it("gives the touch to a scroll view only while cancelable", async () => {
