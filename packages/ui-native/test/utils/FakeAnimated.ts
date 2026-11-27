@@ -2,7 +2,9 @@
  * A stand-in for React Native's `NativeAnimatedModule` that evaluates the
  * node graph as native does, so tests read what a view shows. It throws
  * where native would fail or leak: a node created twice, an edge or a view
- * connection to a missing node, or a node dropped while still connected.
+ * connection to a missing node, or a node dropped while still connected
+ * or bound to an event. Like native, binding `onScroll` also binds
+ * `onScrollEnded`, which removing `onScroll` removes only on Android.
  *
  * Like native, a view keeps the values the driver last showed for its keys
  * after the driver disconnects. With `ios` on, it holds graph operations
@@ -114,7 +116,7 @@ export const make = () => {
     },
     dropAnimatedNode(tag: number) {
       need(tag)
-      for (const at of views.values()) {
+      for (const at of [...views.values(), ...events.values()]) {
         if (at === tag) throw new Error("dropped connected node " + tag)
       }
       for (const [child, list] of parents) {
@@ -146,13 +148,19 @@ export const make = () => {
     },
     addAnimatedEventToView(view: number, event: string, mapping: Config) {
       need(mapping.animatedValueTag)
-      const key = view + event + mapping.nativeEventPath.join(".")
+      const key = view + ":" + event + ":" + mapping.nativeEventPath.join(".")
       if (events.has(key)) throw new Error("event bound twice " + key)
       events.set(key, mapping.animatedValueTag)
+      if (event === "onScroll") {
+        module.addAnimatedEventToView(view, "onScrollEnded", mapping)
+      }
     },
     removeAnimatedEventFromView(view: number, event: string, tag: number) {
+      if (event === "onScroll" && !ios) {
+        module.removeAnimatedEventFromView(view, "onScrollEnded", tag)
+      }
       for (const [key, at] of events) {
-        if (at === tag && key.startsWith(view + event)) {
+        if (at === tag && key.startsWith(view + ":" + event + ":")) {
           return void events.delete(key)
         }
       }
@@ -197,7 +205,7 @@ export const make = () => {
       offset: { readonly x?: number; readonly y?: number }
     ) => {
       for (const axis of ["x", "y"] as const) {
-        const at = events.get(tag + "onScrollcontentOffset." + axis)
+        const at = events.get(tag + ":onScroll:contentOffset." + axis)
         if (at !== undefined) need(at).value = offset[axis] ?? 0
       }
     },

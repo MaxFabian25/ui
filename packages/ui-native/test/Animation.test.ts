@@ -82,7 +82,11 @@ const Fade = Native.component({
           .on("press", { _tag: "Toggled" })
           .on("animationEnd", { _tag: "Ended" }),
         Animation.style(
-          { opacity: model.open ? 1 : 0 },
+          // An empty transform is no transform.
+          {
+            opacity: model.open ? 1 : 0,
+            transform: model.open ? [] : [{ scale: 0.5 }]
+          },
           model.open
             ? Animation.timing({ duration: 100 })
             : Animation.immediate,
@@ -213,7 +217,10 @@ describe("Animation", { concurrent: false }, () => {
     await settle()
     await settle()
     assert.strictEqual(animated.running(), 0)
-    assert.deepStrictEqual(animated.view(panel().tag), { opacity: 0 })
+    assert.deepStrictEqual(animated.view(panel().tag), {
+      opacity: 0,
+      transform: [{ scale: 0.5 }]
+    })
     assert.include(printed(), "ended 1")
 
     touch(fabric, panel())
@@ -232,6 +239,7 @@ describe("Animation", { concurrent: false }, () => {
 
   it("changes a graph without a mount on iOS, keeping a running fade", async () => {
     animated.ios(true)
+    const before = { nodes: animated.nodes(), events: animated.events() }
     try {
       const { close, fabric, find, settle } = await FakeFabric.mount(
         (root) => Renderer.mount(Follow, {}, root),
@@ -253,6 +261,10 @@ describe("Animation", { concurrent: false }, () => {
       })
       assert.strictEqual(animated.running(), 1)
       await close()
+      assert.deepStrictEqual(
+        { nodes: animated.nodes(), events: animated.events() },
+        before
+      )
     } finally {
       animated.ios(false)
     }

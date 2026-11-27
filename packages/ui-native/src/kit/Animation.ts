@@ -148,8 +148,8 @@ export interface Transition {
 }
 
 /**
- * Sets the value at once, as for a drag. The view updates through the
- * driver, with no commit to Fabric's shadow tree.
+ * Sets the value at once. Like any transition, it commits the end value and
+ * fires `animationEnd`.
  *
  * @stability experimental
  * @category transitions
@@ -450,6 +450,8 @@ interface AnimatedModule {
 }
 
 const drivers = new WeakMap<Native.ViewHost, Driver>()
+// The specs shown without a native driver.
+const plain = new WeakMap<NativeNode, Spec>()
 let animated: AnimatedModule | null | undefined
 let installed = false
 let batching = false
@@ -481,12 +483,16 @@ const driverOf = (host: Native.ViewHost): Driver | undefined => {
 }
 
 const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
-  let spec = value as Spec | undefined
-  if (spec !== undefined && shapeOf(spec) === "") spec = undefined
+  const spec = normalize(value as Spec | undefined)
   const d = driverOf(host)
   if (d === undefined) {
     // Without a native driver, the view shows its targets.
+    for (const key in plain.get(n)) {
+      if (spec?.[key] === undefined) host.set(n, key, undefined)
+    }
     for (const key in spec) host.set(n, key, resolve(spec[key]!.value, true))
+    if (spec === undefined) plain.delete(n)
+    else plain.set(n, spec)
     return
   }
   const entry = d.entries.get(n)
@@ -535,6 +541,23 @@ const sourceOf = (d: Driver, name: string): Source => {
     d.sources.set(name, s = { node: undefined, bound: 0, users: 0 })
   }
   return s
+}
+
+// The keys of `spec` that hold a value, or `undefined` if none do, as with
+// `{}` or `{ transform: [] }`.
+const normalize = (spec: Spec | undefined): Spec | undefined => {
+  let out: Record<string, Layer> | undefined
+  let all = true
+  for (const key in spec) {
+    const layer = spec[key]!
+    const items = layer.value
+    if (
+      !Array.isArray(items) ||
+      (items as Transforms).some((item) => Object.keys(item).length > 0)
+    ) (out ??= {})[key] = layer
+    else all = false
+  }
+  return all ? out && spec : out
 }
 
 // A style key's value, with scrolls at offset 0 when `at0`, or else
@@ -656,7 +679,7 @@ const flush = (host: Native.ViewHost) => {
     if (top !== undefined && top !== surface && top !== container) {
       s.node = undefined
     }
-    bind(s, top === surface && s.users > 0 ? s.node!.tag : 0)
+    bind(s, top === surface && s.users > 0 ? s.node!.tag : 0, host.os)
     if (s.users === 0) {
       if (s.x !== undefined) native().dropAnimatedNode(s.x)
       if (s.y !== undefined) native().dropAnimatedNode(s.y)
@@ -678,13 +701,20 @@ const mapping = (axis: "x" | "y", tag: number) => ({
   animatedValueTag: tag
 })
 
-const bind = (s: Source, view: number) => {
+const bind = (s: Source, view: number, os: string) => {
   if (view === s.bound) return
   const m = native()
   for (const axis of ["x", "y"] as const) {
     const tag = s[axis]
     if (tag === undefined) continue
-    if (s.bound !== 0) m.removeAnimatedEventFromView(s.bound, "onScroll", tag)
+    if (s.bound !== 0) {
+      m.removeAnimatedEventFromView(s.bound, "onScroll", tag)
+      // Both platforms bind `onScrollEnded` with `onScroll`, but only
+      // Android removes it with `onScroll`.
+      if (os === "ios") {
+        m.removeAnimatedEventFromView(s.bound, "onScrollEnded", tag)
+      }
+    }
     if (view !== 0) {
       m.addAnimatedEventToView(view, "onScroll", mapping(axis, tag))
     }
