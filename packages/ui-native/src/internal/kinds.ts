@@ -1,24 +1,6 @@
 import type { ScrollPayload, ViewHost, ViewKind } from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
 
-/**
- * The kind of a surface's root node.
- *
- * @internal
- */
-export const surface: ViewKind = { viewName: "" }
-
-/**
- * Whether the node is in a surface's tree, not removed or in a kept
- * container.
- *
- * @internal
- */
-export const mounted = (n: NativeNode): boolean => {
-  while (n.parent !== undefined) n = n.parent
-  return n.kind === surface
-}
-
 const horizontal = (n: NativeNode, host: ViewHost): boolean =>
   host.os === "android" && n.props.horizontal === true
 

@@ -58,7 +58,8 @@ const at = (x: number, down: boolean) => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-describe("Pressable", () => {
+// A runtime recognizes one touch at a time, so the tests take turns.
+describe("Pressable", { concurrent: false }, () => {
   it("presses in, shows the pressed style for at least 130 ms, and long presses instead of pressing", async () => {
     const { fabric, find, root, settle } = await FakeFabric.mount((container) =>
       Renderer.mount(Rows, {}, container)

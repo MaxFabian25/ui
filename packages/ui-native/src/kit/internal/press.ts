@@ -1,19 +1,17 @@
 import type * as View from "@effect/ui/View"
 import NativeSoundManager from "react-native/Libraries/Components/Sound/NativeSoundManager"
-import { mounted } from "../../internal/kinds.ts"
+import { isColor, markDirty, mounted } from "../../internal/node.ts"
 import {
-  type Box,
   fire,
   pointOf,
   type Recognizer,
   rectOf,
-  slop,
-  touch,
-  type TouchPayload,
+  under,
   within
 } from "../../internal/touch.ts"
 import type { ViewStyle } from "../../Native.ts"
-import type { NativeNode, UIManager } from "../../NativeHost.ts"
+import type { NativeNode } from "../../NativeHost.ts"
+import { pressed } from "./view.ts"
 
 /**
  * How `Pressable` presses, stored as the options of its `pressIn` handler.
@@ -22,31 +20,14 @@ import type { NativeNode, UIManager } from "../../NativeHost.ts"
  */
 export interface PressOptions extends View.EventOptions {
   readonly pressedStyle?: ViewStyle | undefined
-  /** How far a touch may move outside the element and stay pressed. */
-  readonly retention?: Box | undefined
+  /**
+   * How far a touch may move outside the element and stay pressed: to the
+   * left, top, right and bottom.
+   */
+  readonly retention?: readonly [number, number, number, number] | undefined
   readonly delayLongPress?: number | undefined
   readonly ripple?: boolean | undefined
   readonly sound?: boolean | undefined
-}
-
-/**
- * The part of the recognizer `Pan` adds. Each call returns whether a pan
- * owns the touch after it: `see` may take it from `press`, the node
- * pressed, calling `release` first.
- *
- * @internal
- */
-export interface PanRecognizer {
-  readonly see: (
-    target: NativeNode,
-    press: NativeNode | undefined,
-    payload: TouchPayload,
-    start: boolean,
-    release: () => void
-  ) => boolean
-  readonly end: (payload: TouchPayload) => boolean
-  /** `undefined` when no pan owns the touch. */
-  readonly cancel: (native: boolean) => boolean | undefined
 }
 
 // React Native's `Pressability` timings.
@@ -56,167 +37,138 @@ const longPressSlop = 10
 
 const none: PressOptions = {}
 
-let pan: ((ui: UIManager) => PanRecognizer) | undefined
+// The one touch's press: its node, options and on-screen rect.
+let owner: NativeNode | undefined
+let options = none
+let rect: ReadonlyArray<number> | null | undefined
+// Whether the press shows the Android ripple.
+let ripple = false
+let inside = false
+let x0 = 0
+let y0 = 0
+let pressedAt = 0
+let longTimer: ReturnType<typeof setTimeout> | undefined
+let longPressed = false
+// A `pressOut` held back until the press has shown for `minPress`.
+let out: (() => void) | undefined
+let outTimer: ReturnType<typeof setTimeout> | undefined
+
+const flush = () => {
+  clearTimeout(outTimer)
+  out?.()
+}
+
+// Shows the pressed style, or the rendered one again, from the next commit.
+// Only `pending` changes, so a render never sees the pressed values.
+const paint = (n: NativeNode, style: ViewStyle | undefined, on: boolean) => {
+  if (style === undefined || n.shadow === undefined) return
+  const pending = n.pending ??= {}
+  for (const key in style) {
+    const value = style[key as keyof ViewStyle]
+    pending[key] = on
+      ? isColor.test(key) ? n.host.color(value) : value
+      : n.props[key] ?? null
+  }
+  markDirty(n)
+}
+
+const send = (
+  n: NativeNode,
+  event: string,
+  x: number,
+  y: number,
+  style: ViewStyle | undefined
+) => {
+  fire(n, event, { x, y })
+  // After the render a message schedules, which commits the style too.
+  if (style !== undefined) queueMicrotask(n.host.commit)
+}
+
+const spot = (n: NativeNode, x: number, y: number) =>
+  n.host.command(n, "hotspotUpdate", [x - rect![0]!, y - rect![1]!])
+
+const activate = (n: NativeNode, x: number, y: number) => {
+  flush()
+  inside = true
+  pressedAt = Date.now()
+  const style = options.pressedStyle
+  paint(n, style, true)
+  if (ripple) {
+    spot(n, x, y)
+    n.host.command(n, "setPressed", [true])
+  }
+  send(n, "pressIn", x, y, style)
+}
+
+// Taking the touch away unpresses at once.
+const deactivate = (n: NativeNode, x: number, y: number, now = false) => {
+  inside = false
+  const style = options.pressedStyle
+  const rippled = ripple
+  const run = () => {
+    out = undefined
+    if (mounted(n)) {
+      paint(n, style, false)
+      if (rippled) n.host.command(n, "setPressed", [false])
+    }
+    send(n, "pressOut", x, y, style)
+  }
+  const wait = minPress - (Date.now() - pressedAt)
+  if (wait > 0 && !now) {
+    out = run
+    outTimer = setTimeout(run, wait)
+  } else run()
+}
 
 /**
- * Makes every surface recognize presses with `pressIn`, `pressOut` and
- * `longPress`, and pans when `withPan` is given.
+ * Recognizes presses with `pressIn`, `pressOut` and `longPress`.
  *
  * @internal
  */
-export const install = (withPan?: (ui: UIManager) => PanRecognizer) => {
-  if (touch.make === make && (withPan === undefined || pan === withPan)) return
-  pan ??= withPan
-  // A new function, so surfaces made with the last one remake theirs.
-  touch.make = make = (ui) => press(ui, pan?.(ui))
-  for (const name of names) touch.views.add(name)
-}
-
-const names = [
-  "pressIn",
-  "pressOut",
-  "longPress",
-  "pan",
-  "panStart",
-  "panEnd",
-  "panCancel"
-]
-
-let make: typeof touch.make | undefined
-
-const press = (ui: UIManager, pan: PanRecognizer | undefined): Recognizer => {
-  // The one touch's press: its node, options and on-screen rect.
-  let owner: NativeNode | undefined
-  let options = none
-  let rect: readonly [number, number, number, number] | undefined
-  let inside = false
-  let x0 = 0
-  let y0 = 0
-  let pressedAt = 0
-  let longTimer: ReturnType<typeof setTimeout> | undefined
-  let longPressed = false
-  // A `pressOut` held back until the press has shown for `minPress`.
-  let out: (() => void) | undefined
-  let outTimer: ReturnType<typeof setTimeout> | undefined
-
-  const flush = () => {
-    clearTimeout(outTimer)
-    out?.()
-  }
-
-  const activate = (n: NativeNode, x: number, y: number) => {
+export const press: Recognizer = (phase, target, payload) => {
+  const { x, y } = pointOf(payload)
+  if (phase === 0) {
     flush()
-    inside = true
-    pressedAt = Date.now()
-    const style = options.pressedStyle
-    for (const key in style) {
-      n.host.show(n, key, style[key as keyof ViewStyle])
-    }
-    if (options.ripple && n.host.os === "android" && rect !== undefined) {
-      n.host.command(n, "hotspotUpdate", [x - rect[0], y - rect[1]])
-      n.host.command(n, "setPressed", [true])
-    }
-    fire(n, "pressIn", { x, y })
-    // After the render a message schedules, which commits the style too.
-    if (style !== undefined) queueMicrotask(n.host.commit)
-  }
-
-  // Taking the touch away unpresses at once.
-  const deactivate = (n: NativeNode, x: number, y: number, now = false) => {
-    inside = false
-    const { pressedStyle, ripple } = options
-    const run = () => {
-      out = undefined
-      if (mounted(n)) {
-        for (const key in pressedStyle) n.host.show(n, key, undefined)
-        if (ripple && n.host.os === "android") {
-          n.host.command(n, "setPressed", [false])
+    const n = owner = pressed(target)
+    if (n === undefined) return
+    options = (n.events!.options.pressIn as PressOptions | undefined) ?? none
+    rect = rectOf(n)
+    ripple = options.ripple === true && rect != null && n.host.os === "android"
+    longPressed = false
+    x0 = x
+    y0 = y
+    activate(n, x, y)
+    if (n.events!.handlers.longPress !== undefined) {
+      longTimer = setTimeout(() => {
+        if (owner === n && inside) {
+          longPressed = true
+          fire(n, "longPress", { x, y })
         }
-      }
-      fire(n, "pressOut", { x, y })
-      if (pressedStyle !== undefined) queueMicrotask(n.host.commit)
+      }, options.delayLongPress ?? longPress)
     }
-    const wait = minPress - (Date.now() - pressedAt)
-    if (wait > 0 && !now) {
-      out = run
-      outTimer = setTimeout(run, wait)
-    } else run()
+    return
   }
-
-  const release = () => {
-    const n = owner
-    owner = undefined
-    clearTimeout(longTimer)
-    if (n !== undefined && inside) deactivate(n, x0, y0, true)
+  const n = owner
+  if (n === undefined) return
+  if (phase === 1) {
+    if (Math.hypot(x - x0, y - y0) > longPressSlop) clearTimeout(longTimer)
+    const isIn = within(rect, x, y, ...(options.retention ?? []))
+    if (isIn !== inside) (isIn ? activate : deactivate)(n, x, y)
+    else if (inside && ripple) spot(n, x, y)
+    return
   }
-
-  return {
-    start(target, payload) {
-      flush()
-      let n: NativeNode | undefined = target
-      while (
-        n !== undefined && n.events?.handlers.press === undefined &&
-        n.events?.handlers.pressIn === undefined
-      ) n = n.parent
-      if (pan?.see(target, n, payload, true, () => {}) || n === undefined) {
-        return
-      }
-      const { x, y } = pointOf(payload)
-      owner = n
-      options = (n.events!.options.pressIn as PressOptions | undefined) ?? none
-      rect = rectOf(ui, n)
-      longPressed = false
-      x0 = x
-      y0 = y
-      activate(n, x, y)
-      if (n.events!.handlers.longPress !== undefined) {
-        longTimer = setTimeout(() => {
-          if (owner === n && inside) {
-            longPressed = true
-            fire(n, "longPress", { x, y })
-          }
-        }, options.delayLongPress ?? longPress)
-      }
-    },
-    move(target, payload) {
-      if (pan?.see(target, owner, payload, false, release)) return
-      const n = owner
-      if (n === undefined) return
-      const { x, y } = pointOf(payload)
-      if (Math.hypot(x - x0, y - y0) > longPressSlop) clearTimeout(longTimer)
-      const isIn = rect === undefined ||
-        within(rect, x, y, options.retention ?? slop)
-      if (isIn && !inside) activate(n, x, y)
-      else if (!isIn && inside) deactivate(n, x, y)
-      else if (inside && options.ripple && n.host.os === "android") {
-        n.host.command(n, "hotspotUpdate", [x - rect![0], y - rect![1]])
-      }
-    },
-    end(target, payload) {
-      if (pan?.end(payload)) return
-      const n = owner
-      owner = undefined
-      clearTimeout(longTimer)
-      if (n === undefined || !inside) return
-      const { x, y } = pointOf(payload)
-      let p: NativeNode | undefined = target
-      while (p !== undefined && p !== n) p = p.parent
-      deactivate(n, x, y)
-      if (
-        p !== undefined &&
-        !(longPressed && n.events?.handlers.longPress !== undefined)
-      ) {
-        if (options.sound && n.host.os === "android") {
-          NativeSoundManager?.playTouchSound()
-        }
-        fire(n, "press", { x, y })
-      }
-    },
-    cancel(native) {
-      const kept = pan?.cancel(native)
-      if (kept !== undefined) return kept
-      release()
-      return true
+  owner = undefined
+  clearTimeout(longTimer)
+  if (!inside) return
+  if (phase > 2) return deactivate(n, x0, y0, true)
+  deactivate(n, x, y)
+  if (
+    under(target, n) &&
+    !(longPressed && n.events?.handlers.longPress !== undefined)
+  ) {
+    if (options.sound && n.host.os === "android") {
+      NativeSoundManager?.playTouchSound()
     }
+    fire(n, "press", { x, y })
   }
 }

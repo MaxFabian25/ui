@@ -1,4 +1,4 @@
-import type { NativeNode, UIManager } from "../NativeHost.ts"
+import type { NativeNode } from "../NativeHost.ts"
 
 /**
  * The touch payload Fabric sends with `topTouch*`.
@@ -18,69 +18,71 @@ export interface Touch {
 }
 
 /**
- * Turns one surface's touches into events. One touch is recognized at a
- * time: it starts with the first finger down and ends when the last lifts.
+ * What happened to the touch:
+ *
+ * - `0`: it started, on `target`.
+ * - `1`: a finger moved, went down or lifted, and others are still down.
+ * - `2`: the last finger lifted.
+ * - `3`: native cancelled it.
+ * - `4`: a scroll view around it started dragging.
  *
  * @internal
  */
-export interface Recognizer {
-  /** A touch started on `target`, and no scroll view around it is coasting. */
-  readonly start: (target: NativeNode, payload: TouchPayload) => void
-  /** A finger moved, went down or lifted, and others are still down. */
-  readonly move: (target: NativeNode, payload: TouchPayload) => void
-  /** The last finger lifted. */
-  readonly end: (target: NativeNode, payload: TouchPayload) => void
-  /**
-   * Native cancelled the touch, or with `native: false`, a scroll view
-   * around it started dragging. Returns `false` to keep the touch, which
-   * only a scroll may be refused.
-   */
-  readonly cancel: (native: boolean) => boolean
+export type Phase = 0 | 1 | 2 | 3 | 4
+
+/**
+ * Turns touches into events. One touch is recognized at a time: it starts
+ * with the first finger down and ends when the last lifts. Returning
+ * `false` at phase `4` keeps the touch from the scroll view.
+ *
+ * @internal
+ */
+export type Recognizer = (
+  phase: Phase,
+  target: NativeNode,
+  payload: TouchPayload
+) => unknown
+
+let pressed: NativeNode | undefined
+
+/**
+ * The recognizers in use. `press` sends `press` to the nearest element
+ * that handles it, when the touch ends within 20 points of it. The kit's
+ * `Pressable` replaces it, and its `Pan` sets `pan`, which gets the touch
+ * in place of `press`.
+ *
+ * @internal
+ */
+export const touch: { press: Recognizer; pan?: Recognizer | undefined } = {
+  press(phase, n, payload) {
+    if (phase === 0) {
+      let p: NativeNode | undefined = n
+      while (p !== undefined && p.events?.handlers.press === undefined) {
+        p = p.parent
+      }
+      pressed = p
+    } else if (phase !== 1) {
+      const target = pressed
+      pressed = undefined
+      if (phase === 2 && under(n, target)) {
+        const { x, y } = pointOf(payload)
+        if (within(rectOf(target), x, y)) fire(target, "press", { x, y })
+      }
+    }
+  }
 }
 
 /**
- * The recognizer every surface uses, replaced by the kit's when a module
- * that needs it is used, and the events whose handlers need a native view
- * instead of an `onX` prop.
+ * Whether `n` is `ancestor` or inside it.
  *
  * @internal
  */
-export const touch: {
-  make: (ui: UIManager) => Recognizer
-  readonly views: Set<string>
-} = {
-  make: (ui) => {
-    let pressed: NativeNode | undefined
-    return {
-      start(n) {
-        let p: NativeNode | undefined = n
-        while (p !== undefined && p.events?.handlers.press === undefined) {
-          p = p.parent
-        }
-        pressed = p
-      },
-      move() {},
-      end(n, payload) {
-        const target = pressed
-        pressed = undefined
-        if (target === undefined) return
-        const { x, y } = pointOf(payload)
-        let p: NativeNode | undefined = n
-        while (p !== undefined && p !== target) p = p.parent
-        const rect = rectOf(ui, target)
-        if (
-          p !== undefined && (rect === undefined || within(rect, x, y, slop))
-        ) {
-          fire(target, "press", { x, y })
-        }
-      },
-      cancel: () => {
-        pressed = undefined
-        return true
-      }
-    }
-  },
-  views: new Set(["press"])
+export const under = (
+  n: NativeNode | undefined,
+  ancestor: NativeNode | undefined
+): ancestor is NativeNode => {
+  while (n !== undefined && n !== ancestor) n = n.parent
+  return n !== undefined
 }
 
 /**
@@ -90,61 +92,44 @@ export const touch: {
  */
 export const pointOf = (
   payload: TouchPayload
-): { readonly x: number; readonly y: number; readonly t: number } => {
+): { readonly x: number; readonly y: number } => {
   const touch = payload?.touches?.[0] ?? payload?.changedTouches?.[0]
-  return {
-    x: touch?.pageX ?? 0,
-    y: touch?.pageY ?? 0,
-    t: touch?.timestamp ?? Date.now()
-  }
+  return { x: touch?.pageX ?? 0, y: touch?.pageY ?? 0 }
 }
 
 /**
- * The node's left, top, width and height on screen, transforms included.
+ * The node's left, top, width and height on screen, with transforms unless
+ * `transform` is `false`.
  *
  * @internal
  */
 export const rectOf = (
-  ui: UIManager,
-  n: NativeNode
-): readonly [number, number, number, number] | undefined =>
-  (n.shadow === undefined
+  n: NativeNode,
+  transform = true
+): ReadonlyArray<number> | null | undefined =>
+  n.shadow === undefined
     ? undefined
-    : ui.getBoundingClientRect(n.shadow, true) ?? undefined) as any
+    : n.host.ui.getBoundingClientRect(n.shadow, transform)
 
 /**
- * Whether `x, y` is inside `rect` grown by `slop` on each side.
+ * Whether `x, y` is inside `rect` grown by the given points on each side,
+ * 20 by default as React Native's `Pressable` allows. A node native hasn't
+ * measured contains every point.
  *
  * @internal
  */
 export const within = (
-  [left, top, width, height]: readonly [number, number, number, number],
+  rect: ReadonlyArray<number> | null | undefined,
   x: number,
   y: number,
-  s: Box
+  left = 20,
+  top = left,
+  right = left,
+  bottom = left
 ): boolean =>
-  x >= left - s.left && x <= left + width + s.right &&
-  y >= top - s.top && y <= top + height + s.bottom
-
-/**
- * Space on each side, in points.
- *
- * @internal
- */
-export interface Box {
-  readonly top: number
-  readonly left: number
-  readonly bottom: number
-  readonly right: number
-}
-
-/**
- * How far, in points, a touch may move outside the pressed view and still
- * press it, as React Native's `Pressable` allows by default.
- *
- * @internal
- */
-export const slop: Box = { top: 20, left: 20, bottom: 20, right: 20 }
+  rect == null ||
+  x >= rect[0]! - left && x <= rect[0]! + rect[2]! + right &&
+    y >= rect[1]! - top && y <= rect[1]! + rect[3]! + bottom
 
 /**
  * Runs the node's own handler for `event`, returning whether it sent a
@@ -166,9 +151,13 @@ export const fire = (
 // When each scroll view stopped coasting, or `Infinity` while it coasts.
 const coasting = new WeakMap<NativeNode, number>()
 
+// Where the touch being recognized started, and whether a scroll view has it.
+let target: NativeNode | undefined
+let taken = false
+
 /**
- * Routes one surface's touch and scroll events through `touch.make`'s
- * recognizer, and returns whether the event was a touch.
+ * Routes touch and scroll events to the recognizer, and returns whether
+ * the event was a touch.
  *
  * **Details**
  *
@@ -180,62 +169,36 @@ const coasting = new WeakMap<NativeNode, number>()
  *
  * @internal
  */
-export const router = (ui: UIManager) => {
-  let recognizer: Recognizer | undefined
-  let made: typeof touch.make | undefined
-  let target: NativeNode | undefined
-  let taken = false
-  return (n: NativeNode, type: string, payload: any): boolean => {
-    switch (type) {
-      case "topTouchStart": {
-        if (target !== undefined) {
-          if (!taken) recognizer!.move(n, payload)
-          return true
-        }
-        if (made !== touch.make) recognizer = (made = touch.make)(ui)
-        target = n
-        const now = Date.now()
-        for (let p: NativeNode | undefined = n; p !== undefined; p = p.parent) {
-          if (now - coasting.get(p)! < 16) taken = true
-        }
-        if (!taken) recognizer!.start(n, payload)
-        return true
-      }
-      case "topTouchMove": {
-        if (target !== undefined && !taken) recognizer!.move(n, payload)
-        return true
-      }
-      case "topTouchEnd":
-      case "topTouchCancel": {
-        if (target === undefined) return true
-        const cancel = type === "topTouchCancel"
-        const done = cancel || !(payload?.touches?.length > 0)
-        if (taken) {
-          // The scroll view has it.
-        } else if (cancel) recognizer!.cancel(true)
-        else if (done) recognizer!.end(n, payload)
-        else recognizer!.move(n, payload)
-        if (done) {
-          target = undefined
-          taken = false
-        }
-        return true
-      }
-      case "topScrollBeginDrag": {
-        let p = target
-        while (p !== undefined && p !== n) p = p.parent
-        if (p !== undefined && !taken) taken = recognizer!.cancel(false)
-        return false
-      }
-      case "topMomentumScrollBegin": {
-        coasting.set(n, Infinity)
-        return false
-      }
-      case "topMomentumScrollEnd": {
-        coasting.set(n, Date.now())
-        return false
-      }
+export const route = (n: NativeNode, type: string, payload: any): boolean => {
+  if (!type.startsWith("topTouch")) {
+    if (type === "topMomentumScrollBegin") coasting.set(n, Infinity)
+    else if (type === "topMomentumScrollEnd") coasting.set(n, Date.now())
+    else if (type === "topScrollBeginDrag" && !taken && under(target, n)) {
+      taken = recognize(4, n, payload) !== false
     }
     return false
   }
+  let phase: Phase = 0
+  if (target !== undefined) {
+    phase = type === "topTouchCancel"
+      ? 3
+      : type === "topTouchEnd" && !(payload?.touches?.length > 0)
+      ? 2
+      : 1
+  } else if (type === "topTouchStart") {
+    target = n
+    const now = Date.now()
+    for (let p: NativeNode | undefined = n; p !== undefined; p = p.parent) {
+      if (now - coasting.get(p)! < 16) taken = true
+    }
+  } else return true
+  if (!taken) recognize(phase, n, payload)
+  if (phase > 1) {
+    target = undefined
+    taken = false
+  }
+  return true
 }
+
+const recognize: Recognizer = (phase, n, payload) =>
+  (touch.pan ?? touch.press)(phase, n, payload)

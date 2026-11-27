@@ -18,8 +18,9 @@
  */
 import type * as Renderer from "@effect/ui/Renderer"
 import type * as Context from "effect/Context"
-import { kinds, mounted, surface } from "./internal/kinds.ts"
-import { fire, router, touch } from "./internal/touch.ts"
+import { kinds } from "./internal/kinds.ts"
+import { isColor, markDirty, mounted, surface } from "./internal/node.ts"
+import { fire, rectOf, route } from "./internal/touch.ts"
 import * as Native from "./Native.ts"
 
 /**
@@ -149,7 +150,6 @@ const container: Native.ViewKind = { viewName: "" }
 
 let lastTag = 0
 
-const isColor = /(^c|C)olor$/
 const none = {}
 
 /**
@@ -214,21 +214,28 @@ export const make = (options: Options): {
   ) => {
     if (n.shadow !== undefined) ui.dispatchCommand(n.shadow, name, args)
   }
-  const show = (n: NativeNode, name: string, value: unknown) => {
-    if (n.shadow === undefined) return
-    if (value === undefined) value = n.props[name] ?? null
-    else if (isColor.test(name)) value = color(value)
-    ;(n.pending ??= {})[name] = value
-    markDirty(n)
+  const commit = () => {
+    if (root.dirty) {
+      root.dirty = false
+      root.kidsChanged = false
+      const set = ui.createChildSet(rootTag)
+      for (let k = root.first; k !== undefined; k = k.next) {
+        if (k.kind !== rawText && k.kind.attach === undefined) {
+          ui.appendChildToSet(set, build(place(k), rootTag))
+        }
+      }
+      ui.completeRoot(rootTag, set)
+    }
+    onCommit?.()
   }
   const view: Native.ViewHost = {
     os,
+    ui,
     set: setNative,
-    show,
     color,
     command,
     fire,
-    commit: () => host.commit!()
+    commit
   }
   const root = new NativeNode(surface, view)
 
@@ -397,7 +404,7 @@ export const make = (options: Options): {
       const was: object = n.events?.handlers ?? none
       n.events = { handlers, dispatch, options }
       for (const name in was) {
-        if (!(name in handlers) && !touch.views.has(name)) {
+        if (!(name in handlers) && name !== "press") {
           setProp(n, propOf(name), undefined)
         }
       }
@@ -405,24 +412,11 @@ export const make = (options: Options): {
         if (name in was) continue
         // A flattened view has no native view to receive touches. Native
         // sends other events only to a view whose `onEvent` prop is true.
-        if (touch.views.has(name)) setNative(n, "collapsable", false)
+        if (name === "press") setNative(n, "collapsable", false)
         else setProp(n, propOf(name), true)
       }
     },
-    commit() {
-      if (root.dirty) {
-        root.dirty = false
-        root.kidsChanged = false
-        const set = ui.createChildSet(rootTag)
-        for (let k = root.first; k !== undefined; k = k.next) {
-          if (k.kind !== rawText && k.kind.attach === undefined) {
-            ui.appendChildToSet(set, build(place(k), rootTag))
-          }
-        }
-        ui.completeRoot(rootTag, set)
-      }
-      onCommit?.()
-    }
+    commit
   }
   const operations: Context.Service.Shape<typeof Native.Host> = {
     command,
@@ -432,9 +426,7 @@ export const make = (options: Options): {
       command(n, "scrollTo", [x, y, animated]),
     scrollToEnd: (n, animated = true) => command(n, "scrollToEnd", [animated]),
     measure(n) {
-      const rect = n.shadow === undefined
-        ? undefined
-        : ui.getBoundingClientRect(n.shadow, false)
+      const rect = rectOf(n, false)
       if (rect == null) return undefined
       const [x, y, width, height] = rect as [number, number, number, number]
       return { x, y, width, height }
@@ -459,14 +451,6 @@ const same = (a: any, b: any): boolean => {
   return !extra
 }
 
-const markDirty = (n: NativeNode | undefined) => {
-  while (n !== undefined && !n.dirty) {
-    n.dirty = true
-    n = n.parent
-    if (n !== undefined) n.kidsChanged = true
-  }
-}
-
 const setProp = (n: NativeNode, name: string, value: unknown) => {
   const set = n.kind.props?.[name]
   if (set === undefined) n.host.set(n, name, value)
@@ -483,11 +467,8 @@ const listening = new WeakSet<UIManager>()
 const listen = (ui: UIManager) => {
   if (listening.has(ui)) return
   listening.add(ui)
-  const touches = router(ui)
   ui.registerEventHandler((handle, type, payload) => {
-    if (!(handle instanceof NativeNode) || touches(handle, type, payload)) {
-      return
-    }
+    if (!(handle instanceof NativeNode) || route(handle, type, payload)) return
     const hook = handle.kind.events?.[type]
     // Strip Fabric's "top" prefix: topLayout -> layout.
     if (hook === undefined) {

@@ -13,7 +13,7 @@ import * as Renderer from "@effect/ui/Renderer"
 import * as View from "@effect/ui/View"
 import * as Context from "effect/Context"
 import { kinds } from "./internal/kinds.ts"
-import type { NativeNode } from "./NativeHost.ts"
+import type { NativeNode, UIManager } from "./NativeHost.ts"
 
 /**
  * A colour as React Native parses it: a CSS colour string or a number.
@@ -883,20 +883,6 @@ export interface InputEvents {
 }
 
 /**
- * Space on each side of an element, in points.
- *
- * @stability experimental
- * @category models
- * @since 0.1.0
- */
-export interface Insets {
-  readonly top?: number | undefined
-  readonly left?: number | undefined
-  readonly bottom?: number | undefined
-  readonly right?: number | undefined
-}
-
-/**
  * A host node's position and size on screen, in points.
  *
  * @stability experimental
@@ -959,15 +945,10 @@ declare module "@effect/ui/Command" {
 export interface ViewHost {
   /** `Platform.OS` of the running app. */
   readonly os: string
+  /** Fabric's UIManager, for calls the host doesn't wrap. */
+  readonly ui: UIManager
   /** Sets a Fabric prop for the next commit, processing `*Color` values. */
   readonly set: (node: NativeNode, name: string, value: unknown) => void
-  /**
-   * Shows `value` for a Fabric prop from the next commit without changing
-   * the value the node renders, as a pressed style does. A render that
-   * changes the prop replaces it, and `undefined` shows the rendered value
-   * again. Does nothing before the node's first commit.
-   */
-  readonly show: (node: NativeNode, name: string, value: unknown) => void
   /** Converts a colour for Fabric, for colours nested inside a prop. */
   readonly color: (value: unknown) => unknown
   /** Dispatches a native command; no-op before the node's first commit. */

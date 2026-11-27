@@ -62,7 +62,8 @@ const setup = async (cancelable: boolean) => {
   return { ...mounted, text, pan, scroll, log: () => mounted.root.model()!.log }
 }
 
-describe("Pan", () => {
+// A runtime recognizes one touch at a time, so the tests take turns.
+describe("Pan", { concurrent: false }, () => {
   it("takes the touch from a Pressable once it moves along its axis, and follows it", async () => {
     const { fabric, log, pan, settle, text } = await setup(true)
     fabric.emit(text, "topTouchStart", at(10, 0))

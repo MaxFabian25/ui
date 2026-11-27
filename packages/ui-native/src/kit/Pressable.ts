@@ -52,9 +52,10 @@
  */
 import type * as View from "@effect/ui/View"
 import processColor from "react-native/Libraries/StyleSheet/processColor"
+import { touch } from "../internal/touch.ts"
 import type * as Native from "../Native.ts"
-import { install, type PressOptions } from "./internal/press.ts"
-import { clash, ignore, insets } from "./internal/view.ts"
+import { press, type PressOptions } from "./internal/press.ts"
+import { bind, ignore, insets } from "./internal/view.ts"
 
 /**
  * Space around an element, in points: the same on each side, or by side.
@@ -164,7 +165,7 @@ export const Pressable = <
       | undefined
   } = {}
 ): B => {
-  install()
+  touch.press = press
   const element: any = options.element ?? h.view
   const props = options.props ?? {}
   return element.forward((node: any) => {
@@ -174,41 +175,31 @@ export const Pressable = <
         disabled: true
       })
     }
-    const handlers = {
-      press: options.onPress,
-      pressIn: options.onPressIn ?? ignore,
-      pressOut: options.onPressOut,
-      longPress: options.onLongPress
-    }
-    clash("Pressable", node, handlers)
     const hitSlop = insets(props.hitSlop)
     const offset = insets(props.pressRetentionOffset ?? 20)!
+    const side = (name: keyof Native.Insets) =>
+      (hitSlop?.[name] ?? 0) + (offset[name] ?? 0)
     const ripple = props.android_ripple
     const rippled = ripple !== undefined &&
       (ripple.color ?? ripple.borderless ?? ripple.radius) !== undefined
-    const pressOptions: PressOptions = {
-      pressedStyle: props.pressedStyle,
-      retention: {
-        top: (hitSlop?.top ?? 0) + (offset.top ?? 0),
-        left: (hitSlop?.left ?? 0) + (offset.left ?? 0),
-        bottom: (hitSlop?.bottom ?? 0) + (offset.bottom ?? 0),
-        right: (hitSlop?.right ?? 0) + (offset.right ?? 0)
+    let out = bind(
+      "Pressable",
+      node,
+      {
+        press: options.onPress,
+        pressIn: options.onPressIn ?? ignore,
+        pressOut: options.onPressOut,
+        longPress: options.onLongPress
       },
-      delayLongPress: props.delayLongPress,
-      ripple: rippled,
-      sound: props.android_disableSound !== true
-    }
-    let out = node
-    for (const name in handlers) {
-      const handler = handlers[name as keyof typeof handlers]
-      if (handler !== undefined) {
-        out = out.on(
-          name,
-          handler,
-          name === "pressIn" ? pressOptions : undefined
-        )
-      }
-    }
+      "pressIn",
+      {
+        pressedStyle: props.pressedStyle,
+        retention: [side("left"), side("top"), side("right"), side("bottom")],
+        delayLongPress: props.delayLongPress,
+        ripple: rippled,
+        sound: props.android_disableSound !== true
+      } satisfies PressOptions
+    )
     if (hitSlop !== undefined) out = out.prop("hitSlop", hitSlop)
     return rippled
       ? out.prop(

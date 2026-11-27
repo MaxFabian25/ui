@@ -52,11 +52,16 @@
  * @since 0.1.0
  */
 import type * as View from "@effect/ui/View"
-import { fire, pointOf, type TouchPayload } from "../internal/touch.ts"
+import {
+  fire,
+  pointOf,
+  type Recognizer,
+  touch,
+  type TouchPayload
+} from "../internal/touch.ts"
 import type * as Native from "../Native.ts"
-import type { NativeNode, UIManager } from "../NativeHost.ts"
-import { install, type PanRecognizer } from "./internal/press.ts"
-import { clash, ignore } from "./internal/view.ts"
+import type { NativeNode } from "../NativeHost.ts"
+import { bind, ignore, pressed } from "./internal/view.ts"
 
 /**
  * When the element takes a touch, and what that does.
@@ -159,138 +164,144 @@ export const Pan = <
     readonly onCancel?: View.Handler<NoInfer<Msg>, Gesture> | undefined
   }
 ): B => {
-  install(recognizer)
+  touch.pan = pan
   const element: any = options.element ?? h.view
-  return element.forward((node: any) => {
-    const handlers = {
-      pan: options.onMove ?? ignore,
-      panStart: options.onStart,
-      panEnd: options.onEnd,
-      panCancel: options.onCancel
-    }
-    clash("Pan", node, handlers)
-    let out = node
-    for (const name in handlers) {
-      const handler = handlers[name as keyof typeof handlers]
-      if (handler !== undefined) {
-        out = out.on(
-          name,
-          handler,
-          name === "pan" ? options.props ?? {} : undefined
-        )
-      }
-    }
-    return out
-  })
+  return element.forward((node: any) =>
+    bind(
+      "Pan",
+      node,
+      {
+        pan: options.onMove ?? ignore,
+        panStart: options.onStart,
+        panEnd: options.onEnd,
+        panCancel: options.onCancel
+      },
+      "pan",
+      options.props
+    )
+  )
 }
 
-const recognizer = (ui: UIManager): PanRecognizer => {
-  let owner: NativeNode | undefined
-  let t = 0
-  const g = {
-    x0: 0,
-    y0: 0,
-    moveX: 0,
-    moveY: 0,
-    dx: 0,
-    dy: 0,
-    vx: 0,
-    vy: 0,
-    numberActiveTouches: 0
+const none: PanProps = {}
+
+// The pan that owns the touch, and where the pans are asked from while
+// none does: the element the touch pressed, else its target.
+let owner: NativeNode | undefined
+let from: NativeNode | undefined
+let t = 0
+const g = {
+  x0: 0,
+  y0: 0,
+  moveX: 0,
+  moveY: 0,
+  dx: 0,
+  dy: 0,
+  vx: 0,
+  vy: 0,
+  numberActiveTouches: 0
+}
+
+const props = (n: NativeNode): PanProps =>
+  (n.events!.options.pan as PanProps | undefined) ?? none
+
+const responder = (n: NativeNode, is: boolean) => {
+  if (n.shadow !== undefined) {
+    n.host.ui.setIsJSResponder(n.shadow, is, props(n).blockNative !== false)
   }
-  const props = (n: NativeNode): PanProps =>
-    (n.events!.options.pan as PanProps | undefined) ?? {}
-  const responder = (n: NativeNode, is: boolean) => {
-    if (n.shadow !== undefined) {
-      ui.setIsJSResponder(n.shadow, is, props(n).blockNative !== false)
-    }
+}
+
+const end = (event: string) => {
+  const n = owner!
+  owner = undefined
+  responder(n, false)
+  fire(n, event, { ...g })
+}
+
+const ready = (n: NativeNode) => {
+  const { axis, threshold = 10 } = props(n)
+  const x = Math.abs(g.dx)
+  const y = Math.abs(g.dy)
+  return axis === "x"
+    ? x >= threshold && x > y
+    : axis === "y"
+    ? y >= threshold && y > x
+    : Math.hypot(x, y) >= threshold
+}
+
+// Whether `n` is a pan with this `capture` that takes the touch now. The
+// owner is cancelled first: another pan, or the press, with `payload`.
+const take = (
+  n: NativeNode,
+  capture: boolean,
+  payload: TouchPayload
+): boolean => {
+  if (
+    n.events?.handlers.pan === undefined ||
+    (props(n).capture === true) !== capture || !ready(n)
+  ) return false
+  const claim = () => {
+    if (owner !== undefined) end("panCancel")
+    else touch.press(3, n, payload)
+    owner = n
+    responder(n, true)
   }
-  const end = (event: string) => {
-    const n = owner!
-    owner = undefined
-    responder(n, false)
-    fire(n, event, { ...g })
+  if (n.events.handlers.panStart === undefined) claim()
+  else fire(n, "panStart", { ...g }, claim)
+  return owner === n
+}
+
+// Asks the pans with `capture` from `n` out, outermost first.
+const capture = (n: NativeNode | undefined, payload: TouchPayload): boolean =>
+  n !== undefined && (capture(n.parent, payload) || take(n, true, payload))
+
+// Asks the pans from `n` out: those with `capture` outermost first, then
+// the others innermost first, up to `stop`.
+const ask = (
+  n: NativeNode | undefined,
+  stop: NativeNode | undefined,
+  payload: TouchPayload
+) => {
+  if (capture(n, payload)) return
+  for (; n !== undefined && n !== stop; n = n.parent) {
+    if (take(n, false, payload)) return
   }
-  const ready = (n: NativeNode) => {
-    const { axis, threshold = 10 } = props(n)
-    const x = Math.abs(g.dx)
-    const y = Math.abs(g.dy)
-    return axis === "x"
-      ? x >= threshold && x > y
-      : axis === "y"
-      ? y >= threshold && y > x
-      : Math.hypot(x, y) >= threshold
+}
+
+// Gets each touch before the press recognizer, and passes on what no pan
+// owns.
+const pan: Recognizer = (phase, n, payload) => {
+  if (phase < 2) {
+    const { x, y } = pointOf(payload)
+    const now = payload?.touches?.[0]?.timestamp ?? Date.now()
+    if (phase === 0) {
+      g.x0 = x
+      g.y0 = y
+      g.vx = g.vy = 0
+    } else if (now > t) {
+      g.vx = (x - g.moveX) / (now - t)
+      g.vy = (y - g.moveY) / (now - t)
+    }
+    t = now
+    g.moveX = x
+    g.moveY = y
+    g.dx = x - g.x0
+    g.dy = y - g.y0
+    g.numberActiveTouches = payload?.touches?.length ?? 0
+    if (phase === 0) {
+      const press = pressed(n)
+      from = press ?? n
+      ask(n, press, payload)
+    } else if (owner === undefined) ask(from, undefined, payload)
+    else if (props(owner).cancelable !== false) {
+      ask(owner.parent, undefined, payload)
+    }
+    if (owner !== undefined) {
+      return phase === 1 && fire(owner, "pan", { ...g })
+    }
+  } else if (owner !== undefined) {
+    if (phase === 4 && props(owner).cancelable === false) return false
+    if (phase === 2) g.numberActiveTouches = 0
+    return end(phase === 2 ? "panEnd" : "panCancel")
   }
-  // Asks the pans from `from` out: those with `capture` outermost first,
-  // then the others innermost first, up to `stop`.
-  const ask = (
-    from: NativeNode | undefined,
-    stop: NativeNode | undefined,
-    release: () => void
-  ) => {
-    const take = (n: NativeNode) => {
-      const claim = () => {
-        if (owner !== undefined) end("panCancel")
-        else release()
-        owner = n
-        responder(n, true)
-      }
-      if (n.events!.handlers.panStart === undefined) claim()
-      else fire(n, "panStart", { ...g }, claim)
-      return owner === n
-    }
-    const pans: Array<NativeNode> = []
-    for (let n = from; n !== undefined; n = n.parent) {
-      if (n.events?.handlers.pan !== undefined) pans.push(n)
-    }
-    for (let i = pans.length; i-- > 0;) {
-      const n = pans[i]!
-      if (props(n).capture === true && ready(n) && take(n)) return
-    }
-    for (let n = from; n !== undefined && n !== stop; n = n.parent) {
-      if (
-        n.events?.handlers.pan !== undefined && props(n).capture !== true &&
-        ready(n) && take(n)
-      ) return
-    }
-  }
-  return {
-    see(target, press, payload: TouchPayload, start, release) {
-      const { x, y, t: now } = pointOf(payload)
-      if (start) {
-        g.x0 = x
-        g.y0 = y
-        g.vx = g.vy = 0
-      } else if (now > t) {
-        g.vx = (x - g.moveX) / (now - t)
-        g.vy = (y - g.moveY) / (now - t)
-      }
-      t = now
-      g.moveX = x
-      g.moveY = y
-      g.dx = x - g.x0
-      g.dy = y - g.y0
-      g.numberActiveTouches = payload?.touches?.length ?? 0
-      if (owner === undefined) {
-        if (start) ask(target, press, release)
-        else ask(press ?? target, undefined, release)
-      } else if (props(owner).cancelable !== false) {
-        ask(owner.parent, undefined, release)
-      }
-      if (owner !== undefined && !start) fire(owner, "pan", { ...g })
-      return owner !== undefined
-    },
-    end() {
-      if (owner === undefined) return false
-      g.numberActiveTouches = 0
-      end("panEnd")
-      return true
-    },
-    cancel(native) {
-      if (owner === undefined) return undefined
-      if (!native && props(owner).cancelable === false) return false
-      end("panCancel")
-      return true
-    }
-  }
+  return touch.press(phase, n, payload)
 }
