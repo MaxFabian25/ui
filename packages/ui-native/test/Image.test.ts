@@ -1,4 +1,5 @@
-import { Image, ImageBackground } from "@effect/ui-native/kit"
+import { Image } from "@effect/ui-native/kit/Image"
+import { ImageBackground } from "@effect/ui-native/kit/ImageBackground"
 import * as Native from "@effect/ui-native/Native"
 import * as NativeHost from "@effect/ui-native/NativeHost"
 import * as Renderer from "@effect/ui/Renderer"
