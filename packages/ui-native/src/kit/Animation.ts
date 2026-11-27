@@ -404,7 +404,8 @@ interface Target {
 }
 
 interface Graph {
-  readonly props: number
+  /** A props node for the node's own view, and one for its wrapper's. */
+  readonly props: ReadonlyArray<Connection>
   /** Nodes other than the targets. */
   readonly nodes: Array<number>
   /** Parent and child tags, in pairs. */
@@ -412,16 +413,23 @@ interface Graph {
   readonly sources: Array<Source>
 }
 
+interface Connection {
+  readonly tag: number
+  readonly outer: boolean
+  /** The view tag it is connected to, or `0`. */
+  view: number
+}
+
 interface Entry {
   readonly node: NativeNode
   spec: Spec | undefined
   built: Spec | undefined
   shape: string | undefined
+  /** The props the wrapper takes, if the graph was built for one. */
+  outer: RegExp | undefined
   graph: Graph | undefined
   /** The value nodes of numeric leaves, by path. A rebuild keeps them. */
   readonly targets: Map<string, Target>
-  /** The view tag the graph is connected to, or `0`. */
-  view: number
 }
 
 interface Source {
@@ -523,7 +531,9 @@ const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
     }
     // Native keeps showing the driver's last value for a key the graph no
     // longer drives, on both platforms, until the view is deleted.
-    if (released && entry.view !== 0) host.recreate(n)
+    if (released && entry.graph?.props.some((c) => c.view !== 0)) {
+      host.recreate(n.outer ?? n)
+    }
     entry.spec = spec
     return
   }
@@ -533,9 +543,9 @@ const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
     spec,
     built: undefined,
     shape: undefined,
+    outer: undefined,
     graph: undefined,
-    targets: new Map(),
-    view: 0
+    targets: new Map()
   })
   // Fabric flattens a view with no visual props, leaving the driver nothing
   // to update.
@@ -659,16 +669,19 @@ const flush = (host: Native.ViewHost) => {
       d.entries.delete(n)
       continue
     }
-    if (e.spec !== e.built) update(d, e, e.spec)
+    // As React Native's `AnimatedScrollView`, the driver splits the keys
+    // between the view and its wrapper as the host splits the props.
+    const outer = n.outer?.kind.attach!(host)!.outer
+    if (e.spec !== e.built || outer !== e.outer) update(d, e, e.spec, outer)
     // The host gives a recreated view a new tag, and native drops the view
     // of a kept child that is out of the tree.
-    const view = top === surface ? n.tag : 0
-    if (view !== e.view) {
+    for (const c of e.graph!.props) {
+      const view = top === surface ? (c.outer ? n.outer! : n).tag : 0
+      if (view === c.view) continue
       const m = native()
-      const props = e.graph!.props
-      if (e.view !== 0) m.disconnectAnimatedNodeFromView(props, e.view)
-      if (view !== 0) m.connectAnimatedNodeToView(props, view)
-      e.view = view
+      if (c.view !== 0) m.disconnectAnimatedNodeFromView(c.tag, c.view)
+      if (view !== 0) m.connectAnimatedNodeToView(c.tag, view)
+      c.view = view
     }
   }
   for (const [name, s] of d.sources) {
@@ -719,12 +732,18 @@ const bind = (s: Source, view: number, os: string) => {
   s.bound = view
 }
 
-const update = (d: Driver, e: Entry, spec: Spec) => {
+const update = (
+  d: Driver,
+  e: Entry,
+  spec: Spec,
+  outer: RegExp | undefined
+) => {
   e.built = spec
   const shape = shapeOf(spec)
-  if (shape !== e.shape) {
+  if (shape !== e.shape || outer !== e.outer) {
     e.shape = shape
-    rebuild(d, e, spec)
+    e.outer = outer
+    rebuild(d, e, spec, outer)
   }
   let changed = false
   leaves(spec, (path, value, layer) => {
@@ -743,7 +762,12 @@ const update = (d: Driver, e: Entry, spec: Spec) => {
 
 // Replaces the graph, keeping the targets that are still numeric leaves and
 // their running animations.
-const rebuild = (d: Driver, e: Entry, spec: Spec) => {
+const rebuild = (
+  d: Driver,
+  e: Entry,
+  spec: Spec,
+  outer: RegExp | undefined
+) => {
   const m = native()
   release(e)
   const kept = new Set<string>()
@@ -815,13 +839,14 @@ const rebuild = (d: Driver, e: Entry, spec: Spec) => {
       }
     }
   }
-  const style: Record<string, number> = {}
+  // The view's style, and its wrapper's.
+  const styles: [Record<string, number>, Record<string, number>] = [{}, {}]
   const transforms: Array<object> = []
   const moved: Array<number> = []
   leaves(spec, (path, value, _, from) => {
     const tag = lower(value, path, from)
     const dot = path.lastIndexOf(".")
-    if (dot === -1) return style[path] = tag
+    if (dot === -1) return styles[outer?.test(path) ? 1 : 0][path] = tag
     transforms.push({
       type: "animated",
       property: path.slice(dot + 1),
@@ -830,10 +855,23 @@ const rebuild = (d: Driver, e: Entry, spec: Spec) => {
     moved.push(tag)
   })
   if (moved.length > 0) {
-    style.transform = make({ type: "transform", transforms }, moved)
+    styles[outer?.test("transform") ? 1 : 0].transform = make(
+      { type: "transform", transforms },
+      moved
+    )
   }
-  const styleTag = make({ type: "style", style }, Object.values(style))
-  const props = make({ type: "props", props: { style: styleTag } }, [styleTag])
+  const props: Array<Connection> = []
+  for (let i = 0; i < 2; i++) {
+    const style = styles[i]!
+    const inputs = Object.values(style)
+    if (inputs.length === 0) continue
+    const tag = make({ type: "style", style }, inputs)
+    props.push({
+      tag: make({ type: "props", props: { style: tag } }, [tag]),
+      outer: i === 1,
+      view: 0
+    })
+  }
   e.graph = { props, nodes, edges, sources }
   for (const [path, t] of e.targets) {
     if (kept.has(path)) continue
@@ -881,8 +919,9 @@ const release = (e: Entry) => {
   if (g === undefined) return
   const m = native()
   e.graph = undefined
-  if (e.view !== 0) m.disconnectAnimatedNodeFromView(g.props, e.view)
-  e.view = 0
+  for (const c of g.props) {
+    if (c.view !== 0) m.disconnectAnimatedNodeFromView(c.tag, c.view)
+  }
   for (let i = 0; i < g.edges.length; i += 2) {
     m.disconnectAnimatedNodes(g.edges[i]!, g.edges[i + 1]!)
   }

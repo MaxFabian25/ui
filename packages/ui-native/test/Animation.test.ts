@@ -1,5 +1,6 @@
 import * as Animation from "@effect/ui-native/kit/Animation"
 import * as LayoutAnimation from "@effect/ui-native/kit/LayoutAnimation"
+import { RefreshControl } from "@effect/ui-native/kit/RefreshControl"
 import * as Native from "@effect/ui-native/Native"
 import * as Renderer from "@effect/ui/Renderer"
 import * as UiSchema from "@effect/ui/UiSchema"
@@ -147,6 +148,36 @@ const List = Native.component({
     )
 })
 
+const Pull = Native.component({
+  name: "Pull",
+  model: Schema.Struct({ refreshable: Schema.Boolean }),
+  message: UiSchema.TaggedEnum({ Toggled: {} })
+}).make({
+  init: () => ({ refreshable: true }),
+  update: { Toggled: ($) => $.evolve({ refreshable: (on) => !on }) },
+  view: (h, model) => {
+    const list = h.id("list")
+    return h.view(
+      pipe(
+        h.view.style({ height: 80 }),
+        Animation.style({
+          opacity: Animation.interpolate(
+            Animation.scroll(list, "y"),
+            [0, 100],
+            [1, 0]
+          )
+        })
+      ),
+      pipe(
+        h.scroll,
+        Animation.source(list),
+        Animation.style({ opacity: 0.5, transform: [{ translateY: 20 }] })
+      ).children(model.refreshable && RefreshControl(h)),
+      h.view.style({ width: 1 }).on("press", { _tag: "Toggled" })
+    )
+  }
+})
+
 // Like React Native's, the fake animated module is shared by every surface,
 // so tests that count its nodes run one at a time.
 describe("Animation", { concurrent: false }, () => {
@@ -287,6 +318,45 @@ describe("Animation", { concurrent: false }, () => {
     })
     await b.close()
     assert.strictEqual(animated.nodes(), before)
+  })
+  it("splits a wrapped scroll view's style between it and its refresh control, as Fabric does", async () => {
+    const before = { nodes: animated.nodes(), events: animated.events() }
+    const { close, fabric, find, settle } = await FakeFabric.mount((root) =>
+      Renderer.mount(Pull, {}, root)
+    )
+    const scroller = () => find(FakeFabric.byName("RCTScrollView"))
+    const views = () =>
+      [scroller(), find(FakeFabric.byName("AndroidSwipeRefreshLayout"))]
+        .filter((n) => n !== undefined)
+    // What each view shows: the driver's value, or else Fabric's.
+    const shown = (key: string) =>
+      views().map((n) => (animated.view(n.tag)?.[key] ?? n.props[key]) as any)
+        .filter((v) => v !== undefined)
+    const check = () => {
+      assert.deepStrictEqual(shown("transform"), [[{ translateY: 20 }]])
+      assert.deepStrictEqual(shown("opacity"), [0.5])
+      // Scroll events still come from the scroll view.
+      animated.scroll(scroller().tag, { y: 50 })
+      assert.deepStrictEqual(
+        animated.view(find((n) => n.props.height === 80).tag),
+        { opacity: 0.5 }
+      )
+      animated.scroll(scroller().tag, { y: 0 })
+    }
+    check()
+    touch(fabric, find((n) => n.props.width === 1))
+    await settle()
+    assert.strictEqual(views().length, 1)
+    check()
+    touch(fabric, find((n) => n.props.width === 1))
+    await settle()
+    assert.strictEqual(views().length, 2)
+    check()
+    await close()
+    assert.deepStrictEqual(
+      { nodes: animated.nodes(), events: animated.events() },
+      before
+    )
   })
 })
 
