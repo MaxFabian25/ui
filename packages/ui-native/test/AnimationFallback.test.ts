@@ -1,4 +1,4 @@
-import { Animation } from "@effect/ui-native/kit"
+import * as Animation from "@effect/ui-native/kit/Animation"
 import * as Native from "@effect/ui-native/Native"
 import * as Renderer from "@effect/ui/Renderer"
 import * as UiSchema from "@effect/ui/UiSchema"
