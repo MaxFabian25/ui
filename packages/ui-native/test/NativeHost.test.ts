@@ -47,7 +47,7 @@ const Counter = Native.component({
       h.view.style(model.on ? { backgroundColor: "red" } : {}).children(),
       h.scroll.horizontal(model.on).on("scroll", ({ y }) =>
         Message.Scrolled({ y }))
-        .children(h.text.children("Row")),
+        .children(h.text.on("press", Message.Pressed()).children("Row")),
       h.text.children(`y ${model.y}`)
     )
 })
@@ -86,6 +86,25 @@ describe("NativeHost", () => {
     await settle()
     assert.include(printed(), "<RCTText>Count 0</>")
     touch(fabric, label, "topTouchEnd", { pageX: 50, pageY: 59 })
+    await settle()
+    assert.include(printed(), "<RCTText>Count 1</>")
+  })
+
+  it("leaves a press to a scroll view that drags under it or is coasting", async () => {
+    const { fabric, find, printed, settle } = await setup()
+    const row = find(FakeFabric.byText("Row"))
+    const scroll = find(FakeFabric.byName("RCTScrollView"))
+    fabric.emit(row, "topTouchStart", {})
+    fabric.emit(scroll, "topScrollBeginDrag", {})
+    fabric.emit(row, "topTouchEnd", {})
+    fabric.emit(scroll, "topMomentumScrollBegin", {})
+    touch(fabric, row)
+    fabric.emit(scroll, "topMomentumScrollEnd", {})
+    touch(fabric, row)
+    await settle()
+    assert.include(printed(), "<RCTText>Count 0</>")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    touch(fabric, row)
     await settle()
     assert.include(printed(), "<RCTText>Count 1</>")
   })

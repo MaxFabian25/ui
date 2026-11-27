@@ -94,7 +94,7 @@ export default [Platform, title, flavor, topping]
   )
 
   it(
-    "drops an unused Native.defineView definition from the pre-bundle",
+    "drops an unused Native.defineView definition and kit module from the pre-bundle",
     async () => {
       const link = (name: string, target: string) => {
         Fs.mkdirSync(Path.join(root, "node_modules", Path.dirname(name)), {
@@ -128,7 +128,10 @@ NativeApp.register(NativeApp.mount(App, {}))
       write("src/plain.ts", app("", ""))
       write(
         "src/unused.ts",
-        app(`import "@effect/ui-native/kit"\nimport "./toggle"`, "")
+        app(
+          `import { Pan, Pressable } from "@effect/ui-native/kit"\nimport "./toggle"`,
+          ""
+        )
       )
       write("src/used.ts", app(`import { toggle } from "./toggle"`, "toggle"))
       const bundle = async (entry: string) => {

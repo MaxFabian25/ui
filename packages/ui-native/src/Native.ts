@@ -305,6 +305,20 @@ export interface InputEvents {
 }
 
 /**
+ * Space on each side of an element, in points.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Insets {
+  readonly top?: number | undefined
+  readonly left?: number | undefined
+  readonly bottom?: number | undefined
+  readonly right?: number | undefined
+}
+
+/**
  * A host node's position and size on screen, in points.
  *
  * @stability experimental
@@ -364,6 +378,13 @@ export interface ViewHost {
   readonly os: string
   /** Sets a Fabric prop for the next commit, processing `*Color` values. */
   readonly set: (node: NativeNode, name: string, value: unknown) => void
+  /**
+   * Shows `value` for a Fabric prop from the next commit without changing
+   * the value the node renders, as a pressed style does. A render that
+   * changes the prop replaces it, and `undefined` shows the rendered value
+   * again. Does nothing before the node's first commit.
+   */
+  readonly show: (node: NativeNode, name: string, value: unknown) => void
   /** Converts a colour for Fabric, for colours nested inside a prop. */
   readonly color: (value: unknown) => unknown
   /** Dispatches a native command; no-op before the node's first commit. */
@@ -374,6 +395,8 @@ export interface ViewHost {
   ) => void
   /** Dispatches `event` to the node's own handler, if bound. */
   readonly fire: (node: NativeNode, event: string, payload: unknown) => void
+  /** Commits the surface's changes now, outside a render. */
+  readonly commit: () => void
 }
 
 /**

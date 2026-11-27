@@ -17,9 +17,9 @@
  * @since 0.1.0
  */
 import type * as Renderer from "@effect/ui/Renderer"
-import type * as View from "@effect/ui/View"
 import type * as Context from "effect/Context"
-import { kinds } from "./internal/kinds.ts"
+import { kinds, mounted, surface } from "./internal/kinds.ts"
+import { fire, router, touch } from "./internal/touch.ts"
 import * as Native from "./Native.ts"
 
 /**
@@ -56,6 +56,16 @@ export interface UIManager {
     node: unknown,
     includeTransform: boolean
   ): ReadonlyArray<number> | null | undefined
+  /**
+   * Marks the node as the JS responder, which stops native views inside it
+   * from handling the touch and, with `blockNativeResponder` on Android, a
+   * scroll view around it from taking it.
+   */
+  setIsJSResponder(
+    node: unknown,
+    isJSResponder: boolean,
+    blockNativeResponder: boolean
+  ): void
 }
 
 /**
@@ -75,11 +85,6 @@ export interface Options {
   readonly processColor: (color: unknown) => unknown
   /** Called after every `commit`, whether or not it changed anything. */
   readonly onCommit?: (() => void) | undefined
-}
-
-interface EventEntry {
-  readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>
-  readonly dispatch: Renderer.Dispatch
 }
 
 /**
@@ -109,7 +114,7 @@ export class NativeNode {
   kidsChanged = false
   /** A scroll view's content container: its only child, holding its children. */
   inner: NativeNode | undefined = undefined
-  events: EventEntry | undefined = undefined
+  events: Renderer.Events | undefined = undefined
   /** A text input's count of edits, which native needs back with its text. */
   eventCount = 0
   /** The `value` the renderer set last, put back when native's edit isn't taken. */
@@ -133,8 +138,6 @@ export class NativeNode {
 }
 
 const rawText: Native.ViewKind = { viewName: "RCTRawText" }
-// Distinct references so restore can tell mounted roots from kept containers.
-const surface: Native.ViewKind = { viewName: "" }
 const container: Native.ViewKind = { viewName: "" }
 
 let lastTag = 0
@@ -190,7 +193,22 @@ export const make = (options: Options): {
   ) => {
     if (n.shadow !== undefined) ui.dispatchCommand(n.shadow, name, args)
   }
-  const view: Native.ViewHost = { os, set: setNative, color, command, fire }
+  const show = (n: NativeNode, name: string, value: unknown) => {
+    if (n.shadow === undefined) return
+    if (value === undefined) value = n.props[name] ?? null
+    else if (isColor.test(name)) value = color(value)
+    ;(n.pending ??= {})[name] = value
+    markDirty(n)
+  }
+  const view: Native.ViewHost = {
+    os,
+    set: setNative,
+    show,
+    color,
+    command,
+    fire,
+    commit: () => host.commit!()
+  }
   const root = new NativeNode(surface, view)
 
   const viewNameOf = (n: NativeNode): string => {
@@ -304,9 +322,9 @@ export const make = (options: Options): {
         : parent
     },
     nextOf: (n) => n.next,
-    setEvents(n, handlers, dispatch) {
+    setEvents(n, handlers, dispatch, options) {
       const was: object = n.events?.handlers ?? none
-      n.events = { handlers, dispatch }
+      n.events = { handlers, dispatch, options }
       for (const name in was) {
         if (!(name in handlers)) setNative(n, propOf(name), undefined)
       }
@@ -314,7 +332,7 @@ export const make = (options: Options): {
         if (name in was) continue
         // A flattened view has no native view to receive touches. Native
         // sends other events only to a view whose `onEvent` prop is true.
-        if (name === "press") setNative(n, "collapsable", false)
+        if (touch.views.has(name)) setNative(n, "collapsable", false)
         else setNative(n, propOf(name), true)
       }
     },
@@ -363,11 +381,6 @@ const setProp = (n: NativeNode, name: string, value: unknown) => {
   else set(n, value, n.host)
 }
 
-const fire = (n: NativeNode, name: string, payload: unknown) => {
-  const handler = n.events?.handlers[name]
-  if (handler !== undefined) n.events!.dispatch(name, handler, payload)
-}
-
 const propOf = (name: string): string =>
   "on" + name[0]!.toUpperCase() + name.slice(1)
 
@@ -375,52 +388,13 @@ const propOf = (name: string): string =>
 // instance handle the host gave `createNode`.
 const listening = new WeakSet<UIManager>()
 
-// How far, in points, a touch may end outside the pressed view and still
-// press it, as React Native's `Pressable` allows by default.
-const slop = 20
-
 const listen = (ui: UIManager) => {
   if (listening.has(ui)) return
   listening.add(ui)
-  let pressed: NativeNode | undefined
-  const within = (n: NativeNode, x: number, y: number) => {
-    const rect = n.shadow === undefined
-      ? undefined
-      : ui.getBoundingClientRect(n.shadow, true)
-    if (rect == null) return true
-    const [left, top, width, height] = rect as [number, number, number, number]
-    return x >= left - slop && x <= left + width + slop &&
-      y >= top - slop && y <= top + height + slop
-  }
+  const touches = router(ui)
   ui.registerEventHandler((handle, type, payload) => {
-    if (!(handle instanceof NativeNode)) return
-    switch (type) {
-      case "topTouchStart": {
-        let n: NativeNode | undefined = handle
-        while (n !== undefined && n.events?.handlers.press === undefined) {
-          n = n.parent
-        }
-        pressed = n
-        return
-      }
-      case "topTouchCancel": {
-        pressed = undefined
-        return
-      }
-      case "topTouchEnd": {
-        const target = pressed
-        pressed = undefined
-        if (target === undefined) return
-        const touch = (payload as any)?.changedTouches?.[0]
-        const x = touch?.pageX ?? 0
-        const y = touch?.pageY ?? 0
-        let n: NativeNode | undefined = handle
-        while (n !== undefined && n !== target) n = n.parent
-        if (n !== undefined && within(target, x, y)) {
-          fire(target, "press", { x, y })
-        }
-        return
-      }
+    if (!(handle instanceof NativeNode) || touches(handle, type, payload)) {
+      return
     }
     const hook = handle.kind.events?.[type]
     // Strip Fabric's "top" prefix: topLayout -> layout.
@@ -431,9 +405,7 @@ const listen = (ui: UIManager) => {
     // After the microtask render, restore rejected controlled edits if still mounted.
     if (handle.value !== undefined) {
       setTimeout(() => {
-        let n = handle
-        while (n.parent !== undefined) n = n.parent
-        if (n.kind === surface) setProp(handle, "value", handle.value)
+        if (mounted(handle)) setProp(handle, "value", handle.value)
       }, 0)
     }
   })
