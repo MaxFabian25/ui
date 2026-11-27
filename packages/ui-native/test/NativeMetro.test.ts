@@ -156,7 +156,7 @@ NativeApp.register(NativeApp.mount(App, {}))
       assert.strictEqual(await bundle("src/unused.ts"), plain)
       assert.notInclude(plain, "setSelection")
       assert.include(await bundle("src/used.ts"), "FixtureToggleView")
-      // Each Css helper brings only its own React Native parser, and drops unused kit controls.
+      // Each Css helper brings only its parser and drops unused kit controls.
       const css = await bundle("src/css.ts")
       assert.include(css, "processTransform")
       assert.notInclude(css, "processBoxShadow")
