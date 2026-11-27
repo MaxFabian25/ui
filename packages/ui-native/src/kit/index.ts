@@ -49,3 +49,9 @@ export * as Keyboard from "./Keyboard.ts"
  * @since 0.1.0
  */
 export * from "./KeyboardAvoidingView.ts"
+
+/**
+ * @stability experimental
+ * @since 0.1.0
+ */
+export * as Linking from "./Linking.ts"
