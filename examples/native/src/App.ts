@@ -1,8 +1,10 @@
 // Every export of this module is a component, so an edit to it swaps in
 // place in the dev client and keeps the count, the name and the list.
+import { Image } from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
 import * as UiSchema from "@effect/ui/UiSchema"
 import * as Schema from "effect/Schema"
+import mark from "./assets/mark.png"
 
 const Message = UiSchema.TaggedEnum({
   ClickedDecrement: {},
@@ -63,13 +65,21 @@ export const App = Native.component({
       gap: 20,
       backgroundColor: "white"
     }).children(
-      h.text.style({
-        fontSize: 64,
-        fontWeight: "bold",
-        color: "#1f2937",
-        textAlign: "center"
+      h.view.style({
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 12
       }).children(
-        String(model.count)
+        Image(h, { source: mark }),
+        h.text.style({
+          fontSize: 64,
+          fontWeight: "bold",
+          color: "#1f2937",
+          textAlign: "center"
+        }).children(
+          String(model.count)
+        )
       ),
       h.view.style({ flexDirection: "row", justifyContent: "center", gap: 16 })
         .children(

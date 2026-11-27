@@ -39,6 +39,9 @@
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
+    "./assets": {
+      "types": "./src/assets.d.ts"
+    },
     "./node": "./src/node/index.ts",
     "./kit": "./src/kit/index.ts",
     "./kit/*": "./src/kit/*.ts",
@@ -70,6 +73,9 @@
     "exports": {
       "./package.json": "./package.json",
       ".": "./dist/index.js",
+      "./assets": {
+        "types": "./src/assets.d.ts"
+      },
       "./node": "./dist/node/index.js",
       "./kit": "./dist/kit/index.js",
       "./kit/*": "./dist/kit/*.js",
