@@ -48,6 +48,12 @@ export * as Dimensions from "./Dimensions.ts"
  * @stability experimental
  * @since 0.1.0
  */
+export * as I18nManager from "./I18nManager.ts"
+
+/**
+ * @stability experimental
+ * @since 0.1.0
+ */
 export * as Keyboard from "./Keyboard.ts"
 
 /**
