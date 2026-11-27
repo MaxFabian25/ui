@@ -31,7 +31,7 @@ Test wrapper event mappings and the props they feed back with `HtmlPlay` on `Tes
 - [AlertDialog](src/AlertDialog.ts): a modal dialog that asks the user to answer before going on, which a press outside doesn't close.
 - [Autocomplete](src/Autocomplete.ts): an input that suggests completions from a list as the user types, whose open state and text live in your Model, with inline completion, grids, inline lists, and an input that submits with its form.
 - [Avatar](src/Avatar.ts): an image with a fallback.
-- [Button](src/Button.ts): a native button that can stay focusable while disabled.
+- [Button](src/Button.ts): a native button that can stay focusable while disabled or pending, with a delayed announcement for work in progress.
 - [Calendar](src/Calendar.ts): a controlled calendar of one or more consecutive months using `DateTime`, with keyboard navigation, roving focus, min/max bounds, unavailable days and right-to-left support.
 - [Checkbox](src/Checkbox.ts): a controlled checkbox with an indicator.
 - [CheckboxGroup](src/CheckboxGroup.ts): one list of ticked values shared by the checkboxes inside it, with a parent checkbox that ticks or unticks them all.

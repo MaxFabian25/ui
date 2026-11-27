@@ -22,7 +22,8 @@ describe("Button", () => {
       update: ($) => $.model,
       view: (h) => {
         const save = Msg.PressedSave()
-        expect(Button(h, { onPress: save })).type.toBe<
+        const props = { pending: true, pendingAnnouncement: "Saving" }
+        expect(Button(h, { onPress: save, props })).type.toBe<
           ButtonElement<typeof Msg.Type>
         >()
         expect(Button(h, { onPress: save }).children("Save", needsClock)).type
@@ -32,6 +33,12 @@ describe("Button", () => {
         expect(Button).type.not.toBeCallableWith(h, { element: h.span })
         expect(Button).type.not.toBeCallableWith(h, {
           onPress: Other.PressedOther()
+        })
+        expect(Button).type.not.toBeCallableWith(h, {
+          props: { pending: "true" }
+        })
+        expect(Button).type.not.toBeCallableWith(h, {
+          props: { pendingAnnouncement: true }
         })
         expect(Button).type.not.toBeCallableWith(h, { children: ["Save"] })
         return Button(h, { onPress: save }).children("Save")

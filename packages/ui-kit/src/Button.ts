@@ -2,7 +2,8 @@
  * A native button that can stay focusable while disabled. An enabled press
  * sends the caller's `onPress` message to its `update` function.
  *
- * `Button` is a view function. It keeps no state, so it takes no `key`.
+ * `Button` is a view function. The caller owns its command state, so it
+ * takes no `key`.
  *
  * **Anatomy**
  *
@@ -16,6 +17,7 @@
  * Present with an empty value or absent:
  *
  * - `data-disabled`
+ * - `data-pending`
  *
  * **Keyboard and disabled state**
  *
@@ -26,20 +28,30 @@
  * With `focusableWhenDisabled`, a disabled button uses `aria-disabled="true"`
  * instead of the native `disabled` attribute and stays in the tab order.
  * Once mounted, it cancels clicks, including those triggered by the keyboard.
- * Before mount, `aria-disabled` alone does not prevent the native action:
- * a server-rendered submit button can still submit its form.
  * An enabled button has neither `aria-disabled` nor `data-disabled`.
+ *
+ * Set `pending` while the app's command runs. It sets `aria-busy="true"`
+ * and `data-pending`. A pending button that would otherwise be enabled
+ * stays in the tab order with `aria-disabled="true"`. An explicit
+ * `disabled` still follows `focusableWhenDisabled`.
+ *
+ * After one second, a polite live region announces `pendingAnnouncement`
+ * (default: "Loading"). Clearing `pending` or removing the button cancels
+ * a scheduled announcement. The app decides when to clear `pending` and
+ * how to report success or failure.
  *
  * **Forms and click handlers**
  *
  * `props.type` overrides the builder's `type` attribute and defaults to
  * `"button"`. Sending `onPress` does not cancel an enabled button's
- * native submit or reset action.
+ * native submit or reset action. Once mounted, a pending button cancels
+ * both the press and its native action. Before mount, a focusable
+ * server-rendered button keeps its native action.
  *
- * With `onPress` or `focusableWhenDisabled: true`, a caller's `.on("click", ...)`
- * on `element` or chained after `Button(...)` throws at render in every state.
- * A stacked headless part, such as a tooltip trigger, handles the same click
- * on its own layer without clashing.
+ * With `onPress`, `focusableWhenDisabled: true` or a defined `pending` prop,
+ * a caller's `.on("click", ...)` on `element` or chained after `Button(...)`
+ * throws at render. A stacked headless part, such as a tooltip trigger,
+ * handles the same click on its own layer without clashing.
  *
  * **Example** (A save button that stays focusable while it saves)
  *
@@ -62,7 +74,7 @@
  *   },
  *   view: (h, model) =>
  *     Button(h, {
- *       props: { disabled: model.saving, focusableWhenDisabled: true },
+ *       props: { pending: model.saving, pendingAnnouncement: "Saving" },
  *       onPress: EditorMessage.PressedSave()
  *     })
  *       .class("save")
@@ -77,20 +89,29 @@
  * @stability experimental
  * @since 0.1.0
  */
-import type * as Html from "@effect/ui/html/Html"
-import { flag } from "./internal/attributes.ts"
+import * as Html from "@effect/ui/html/Html"
+import * as Mount from "@effect/ui/Mount"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
+import { flag, visuallyHidden } from "./internal/attributes.ts"
+import { rootOf } from "./internal/dom.ts"
 
 /**
- * Options for the button's disabled state, focus behavior and form action.
+ * Options for the button's disabled and pending states, focus behavior and
+ * form action.
  *
  * **Details**
  *
  * - `disabled`: the button sends no press message and has `data-disabled`.
  *   By default it also has the native `disabled` attribute.
  * - `focusableWhenDisabled`: a disabled button stays in the tab order, with
- *   `aria-disabled` in place of the native `disabled`, so focus stays on it
- *   while it is busy. Once mounted, it cancels its clicks, so a submit
- *   button doesn't submit.
+ *   `aria-disabled` in place of the native `disabled`. Once mounted, it
+ *   cancels its clicks, so a submit button doesn't submit.
+ * - `pending`: work is in progress. The button is busy and cancels its
+ *   clicks while mounted, without changing its focusability.
+ * - `pendingAnnouncement`: text to announce once if the button stays
+ *   pending for one second. Defaults to "Loading".
  * - `type`: the native button type, `"button"` by default, so the button
  *   only submits or resets a form when it says so.
  *
@@ -101,6 +122,8 @@ import { flag } from "./internal/attributes.ts"
 export interface ButtonProps {
   readonly disabled?: boolean | undefined
   readonly focusableWhenDisabled?: boolean | undefined
+  readonly pending?: boolean | undefined
+  readonly pendingAnnouncement?: string | undefined
   readonly type?: "button" | "submit" | "reset" | undefined
 }
 
@@ -120,9 +143,43 @@ export type ButtonElement<Msg, R = never> = Html.Element<
   "button"
 >
 
+const AnnouncePending = Mount.make(
+  "AnnounceButtonPending",
+  { args: { text: Schema.String } },
+  (anchor: HTMLSpanElement, args, changes) =>
+    Effect.scoped(Effect.gen(function*() {
+      const status = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const document = anchor.ownerDocument
+          const region = document.createElement("span")
+          region.setAttribute("role", "status")
+          region.setAttribute("aria-live", "polite")
+          region.setAttribute("aria-atomic", "true")
+          region.setAttribute("style", visuallyHidden)
+          const root = rootOf(anchor)
+          const parent = anchor.closest("dialog, [aria-modal=\"true\"]") ??
+            (root.nodeType === 9 ? document.body : root)
+          parent.appendChild(region)
+          return region
+        }),
+        (region) => Effect.sync(() => region.remove())
+      )
+      let text = args.text
+      yield* Effect.raceFirst(
+        Effect.sleep("1 second"),
+        Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            text = next.text
+          }))
+      )
+      if (anchor.isConnected) status.textContent = text
+      return yield* Effect.never
+    }))
+)
+
 /**
- * A button that can stay focusable while disabled. Call it with the
- * caller's `h` and the press as `onPress`, then chain the label with
+ * A button that can stay focusable while disabled or pending. Call it with
+ * the caller's `h` and the press as `onPress`, then chain the label with
  * `.children(...)`.
  *
  * **Details**
@@ -133,14 +190,15 @@ export type ButtonElement<Msg, R = never> = Html.Element<
  * `disabled`, `aria-disabled` and `data-disabled`, including the ones a
  * state leaves absent. A `disabled` the caller sets is removed unless the
  * `disabled` prop is set. The caller's other attributes, handlers and
- * children, and a part's layer, stay.
+ * children, and a part's layer, stay. When `pending` is defined it also
+ * owns `aria-busy` and `data-pending`.
  *
  * `Button` sets the click handler for `onPress`, and for a disabled
- * button with `focusableWhenDisabled`, whose click it cancels. Given
- * either, a click handler of the caller's own, set on `element` or chained
- * after the call, throws at render, whatever the state: pass the message
- * as `onPress`. Given neither, `Button` sets no click handler, so the
- * caller's stays, and without one a click reaches an ancestor's.
+ * button with `focusableWhenDisabled` or `pending`, whose click it cancels.
+ * If any of these options reserve click, a caller's click handler on
+ * `element` or chained after the call throws at render: pass the message
+ * as `onPress`. Without them, the caller's handler stays, and without
+ * one a click reaches an ancestor's.
  *
  * @stability experimental
  * @category components
@@ -160,7 +218,9 @@ export const Button = <Msg, R = never>(
   const { onPress } = options
   const props = options.props ?? {}
   const disabled = props.disabled === true
-  const focusable = disabled && props.focusableWhenDisabled === true
+  const nativeDisabled = disabled && props.focusableWhenDisabled !== true
+  const pending = props.pending === true
+  const focusableUnavailable = !nativeDisabled && (disabled || pending)
   // The writes wait for the finished button, so they come after whatever
   // the caller chains on it, and the check sees a click handler chained
   // after the call.
@@ -168,25 +228,39 @@ export const Button = <Msg, R = never>(
     // By the options alone, not by the state: a clash that waited for the
     // button to be disabled would first show in production.
     if (
-      (onPress !== undefined || props.focusableWhenDisabled === true) &&
+      (onPress !== undefined || props.focusableWhenDisabled === true ||
+        props.pending !== undefined) &&
       node.handlers.click !== undefined
     ) {
       throw new Error(
         "Button: the element already handles click, which Button would replace. Send the message from onPress"
       )
     }
-    const button = node
+    let button = node
       .attrs({
         type: props.type ?? "button",
-        "aria-disabled": focusable ? "true" : undefined,
+        "aria-disabled": focusableUnavailable ? "true" : undefined,
         "data-disabled": flag(disabled)
       })
-      .disabled(disabled && !focusable)
-    // A focusable disabled button keeps receiving clicks, so it cancels
-    // them, and a submit button doesn't submit its form. A natively
-    // disabled one receives none. `onPress` only sends: an enabled reset
-    // button resets.
-    return focusable
+      .disabled(nativeDisabled)
+    if (props.pending !== undefined) {
+      button = button.attrs({
+        "aria-busy": pending ? "true" : undefined,
+        "data-pending": flag(pending)
+      })
+    }
+    if (pending) {
+      // Give the announcement its own scope without taking the caller's mount.
+      button = button.children(
+        new Html.Element<never, never, never, HTMLSpanElement>("span")
+          .key("@effect/ui-kit/Button/pending-announcement")
+          .attr("hidden", "")
+          .onMount(
+            AnnouncePending({ text: props.pendingAnnouncement ?? "Loading" })
+          )
+      )
+    }
+    return pending || focusableUnavailable
       ? button.on("click", () => undefined, { preventDefault: "always" })
       : !disabled && onPress !== undefined
       ? button.on("click", onPress)

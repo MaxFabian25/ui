@@ -82,6 +82,47 @@ describe("Button", () => {
       assert.strictEqual(clicked(scene), "card")
     }))
 
+  it("explicit disabled keeps its own focus rule during pending", () => {
+    for (const focusableWhenDisabled of [false, true]) {
+      const node = View.build(
+        Button(h, {
+          props: { disabled: true, focusableWhenDisabled, pending: true }
+        }),
+        []
+      )
+      assert.deepStrictEqual(node.attrs, {
+        type: "button",
+        "data-disabled": "",
+        "aria-busy": "true",
+        "data-pending": "",
+        ...(focusableWhenDisabled
+          ? { "aria-disabled": "true" }
+          : { disabled: "" })
+      })
+    }
+  })
+
+  it("leaves the caller's busy attributes alone unless the pending prop is set", () => {
+    const attrs = { "aria-busy": "true", "data-pending": "own" }
+    for (const pending of [undefined, false, true]) {
+      const node = View.build(
+        Button(h, {
+          element: h.button.attrs(attrs),
+          props: { pending }
+        }).attrs(attrs),
+        []
+      )
+      assert.strictEqual(
+        node.attrs["aria-busy"],
+        pending === false ? undefined : "true"
+      )
+      assert.strictEqual(
+        node.attrs["data-pending"],
+        pending === undefined ? "own" : pending ? "" : undefined
+      )
+    }
+  })
+
   it("the caller chains a class, attributes and children, the button's own win, and a click handler clashing with onPress throws", () => {
     const styled = Button(h, {
       props: { disabled: true },
@@ -120,7 +161,9 @@ describe("Button", () => {
       )
       const reserving = [
         { props, onPress: CardMessage.PressedSave() },
-        { props: { disabled, focusableWhenDisabled: true } }
+        { props: { disabled, focusableWhenDisabled: true } },
+        { props: { disabled, pending: false } },
+        { props: { disabled, pending: true } }
       ]
       for (const options of reserving) {
         assert.throws(
