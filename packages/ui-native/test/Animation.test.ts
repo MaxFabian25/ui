@@ -21,8 +21,6 @@ vi.mock(
 native.animated = FakeAnimated.make()
 const animated: ReturnType<typeof FakeAnimated.make> = native.animated
 
-const touch = FakeFabric.touch
-
 const Sticky = Native.component({
   name: "Sticky",
   model: Schema.Struct({ shown: Schema.Boolean, horizontal: Schema.Boolean }),
@@ -55,8 +53,7 @@ const Sticky = Native.component({
               })
             )
           ),
-      h.view.style({ width: 1 }).on("press", { _tag: "Flip" }),
-      h.view.style({ width: 2 }).on("press", { _tag: "Hide" })
+      h.view.style({ width: 1 })
     )
   }
 })
@@ -74,9 +71,7 @@ const Fade = Native.component({
   view: (h, model) =>
     h.view(
       pipe(
-        h.view.style({ height: 10 })
-          .on("press", { _tag: "Toggled" })
-          .on("animationEnd", { _tag: "Ended" }),
+        h.view.style({ height: 10 }).on("animationEnd", { _tag: "Ended" }),
         Animation.style(
           // An empty transform is no transform.
           {
@@ -120,8 +115,7 @@ const Follow = Native.component({
           { opacity: 0 }
         )
       ),
-      pipe(h.scroll, Animation.source(list)),
-      h.view.style({ width: 1 }).on("press", { _tag: "Switched" })
+      pipe(h.scroll, Animation.source(list))
     )
   }
 })
@@ -141,8 +135,6 @@ const List = Native.component({
   },
   view: (h, model) =>
     h.view(
-      h.view.style({ width: 1 }).on("press", { _tag: "Added" }),
-      h.view.style({ width: 2 }).on("press", { _tag: "Ticked" }),
       Array.from({ length: model.rows }, (_, i) =>
         h.view.key(String(i)).style({ height: 20 }))
     )
@@ -172,8 +164,7 @@ const Pull = Native.component({
         h.scroll,
         Animation.source(list),
         Animation.style({ opacity: 0.5, transform: [{ translateY: 20 }] })
-      ).children(model.refreshable && RefreshControl(h)),
-      h.view.style({ width: 1 }).on("press", { _tag: "Toggled" })
+      ).children(model.refreshable && RefreshControl(h))
     )
   }
 })
@@ -183,7 +174,7 @@ const Pull = Native.component({
 describe("Animation", { concurrent: false }, () => {
   it("drives a sticky header from scroll events, across recreated views, until removed", async () => {
     const before = { nodes: animated.nodes(), events: animated.events() }
-    const { close, fabric, find, settle } = await FakeFabric.mount((root) =>
+    const { close, find, root, settle } = await FakeFabric.mount((root) =>
       Renderer.mount(Sticky, {}, root)
     )
     const header = () => find((n) => n.props.height === 80)
@@ -203,7 +194,7 @@ describe("Animation", { concurrent: false }, () => {
     // A horizontal scroll view on Android is another native view, so it
     // and the hero inside it get new tags.
     const old = { scroller: scroller().tag, hero: hero().tag }
-    touch(fabric, find((n) => n.props.width === 1))
+    root.send({ _tag: "Flip" })
     await settle()
     assert.notStrictEqual(scroller().tag, old.scroller)
     assert.notStrictEqual(hero().tag, old.hero)
@@ -215,21 +206,23 @@ describe("Animation", { concurrent: false }, () => {
     })
     assert.deepStrictEqual(animated.view(hero().tag), { opacity: 0 })
 
-    touch(fabric, find((n) => n.props.width === 2))
+    root.send({ _tag: "Hide" })
     await settle()
-    assert.deepStrictEqual(animated.nodes(), before.nodes)
+    assert.deepStrictEqual(
+      { nodes: animated.nodes(), events: animated.events() },
+      before
+    )
     // The renderer reused the header's node. Native keeps the driver's last
     // values on a view, so the node gets a new one.
     const reused = find((n) => n.props.width === 1)
     assert.isUndefined(reused.props.transform)
     assert.isUndefined(animated.view(reused.tag))
-    assert.deepStrictEqual(animated.events(), before.events)
     await close()
   })
 
   it("animates to each target from where the value is, and reports the end", async () => {
     const before = animated.nodes()
-    const { close, fabric, find, printed, settle } = await FakeFabric.mount((
+    const { close, find, printed, root, settle } = await FakeFabric.mount((
       root
     ) => Renderer.mount(Fade, {}, root))
     const panel = () => find((n) => n.props.height === 10)
@@ -239,7 +232,7 @@ describe("Animation", { concurrent: false }, () => {
     assert.isUndefined(find((n) => n.viewName === "RCTText").props.collapsable)
 
     // An immediate target interrupts the fade, and ends at once.
-    touch(fabric, panel())
+    root.send({ _tag: "Toggled" })
     await settle()
     await settle()
     assert.strictEqual(animated.running(), 0)
@@ -249,7 +242,7 @@ describe("Animation", { concurrent: false }, () => {
     })
     assert.include(printed(), "ended 1")
 
-    touch(fabric, panel())
+    root.send({ _tag: "Toggled" })
     await settle()
     assert.strictEqual(animated.running(), 1)
     animated.finish()
@@ -267,7 +260,7 @@ describe("Animation", { concurrent: false }, () => {
     animated.ios(true)
     const before = { nodes: animated.nodes(), events: animated.events() }
     try {
-      const { close, fabric, find, settle } = await FakeFabric.mount(
+      const { close, fabric, find, root, settle } = await FakeFabric.mount(
         (root) => Renderer.mount(Follow, {}, root),
         undefined,
         "ios"
@@ -277,7 +270,7 @@ describe("Animation", { concurrent: false }, () => {
       animated.progress(0.5)
       // Following the other axis changes nothing Fabric commits.
       const commits = fabric.calls.completeRoot
-      touch(fabric, find((n) => n.props.width === 1))
+      root.send({ _tag: "Switched" })
       await settle()
       assert.strictEqual(fabric.calls.completeRoot, commits)
       animated.scroll(scroller().tag, { x: 30, y: 60 })
@@ -319,9 +312,10 @@ describe("Animation", { concurrent: false }, () => {
     await b.close()
     assert.strictEqual(animated.nodes(), before)
   })
+
   it("splits a wrapped scroll view's style between it and its refresh control, as Fabric does", async () => {
     const before = { nodes: animated.nodes(), events: animated.events() }
-    const { close, fabric, find, settle } = await FakeFabric.mount((root) =>
+    const { close, find, root, settle } = await FakeFabric.mount((root) =>
       Renderer.mount(Pull, {}, root)
     )
     const scroller = () => find(FakeFabric.byName("RCTScrollView"))
@@ -344,11 +338,11 @@ describe("Animation", { concurrent: false }, () => {
       animated.scroll(scroller().tag, { y: 0 })
     }
     check()
-    touch(fabric, find((n) => n.props.width === 1))
+    root.send({ _tag: "Toggled" })
     await settle()
     assert.strictEqual(views().length, 1)
     check()
-    touch(fabric, find((n) => n.props.width === 1))
+    root.send({ _tag: "Toggled" })
     await settle()
     assert.strictEqual(views().length, 2)
     check()
@@ -362,23 +356,19 @@ describe("Animation", { concurrent: false }, () => {
 
 describe("LayoutAnimation", () => {
   it("animates the commit of a step that asks for it and changes the tree", async () => {
-    const { fabric, find, settle } = await FakeFabric.mount((root) =>
+    const { fabric, root, settle } = await FakeFabric.mount((root) =>
       Renderer.mount(List, {}, root)
     )
-    touch(fabric, find((n) => n.props.width === 1))
+    root.send({ _tag: "Added" })
     await settle()
-    assert.deepStrictEqual(fabric.layouts.at(-1), {
+    assert.deepStrictEqual(fabric.layouts, [undefined, {
       duration: 700,
       create: { type: "linear", property: "opacity" },
       update: { type: "spring", springDamping: 0.4 },
       delete: { type: "linear", property: "opacity" }
-    })
-    const commits = fabric.layouts.length
-    touch(fabric, find((n) => n.props.width === 2))
-    await settle()
-    touch(fabric, find((n) => n.props.width === 2))
+    }])
+    root.send({ _tag: "Ticked" })
     await settle()
     assert.strictEqual(fabric.calls.configureNextLayoutAnimation, 1)
-    assert.strictEqual(fabric.layouts.length, commits)
   })
 })

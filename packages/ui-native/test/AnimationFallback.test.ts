@@ -20,7 +20,7 @@ const Panel = Native.component({
   init: () => ({ hidden: true }),
   update: { Toggled: ($) => $.evolve({ hidden: (hidden) => !hidden }) },
   view: (h, model) => {
-    const panel = h.view.style({ height: 10 }).on("press", { _tag: "Toggled" })
+    const panel = h.view.style({ height: 10 })
     return h.view(
       model.hidden ? pipe(panel, Animation.style({ opacity: 0 })) : panel
     )
@@ -29,12 +29,12 @@ const Panel = Native.component({
 
 describe("Animation without a native driver", () => {
   it("shows the targets, and clears them when the element stops animating", async () => {
-    const { fabric, find, settle } = await FakeFabric.mount((root) =>
+    const { find, root, settle } = await FakeFabric.mount((root) =>
       Renderer.mount(Panel, {}, root)
     )
     const panel = () => find((n) => n.props.height === 10)
     assert.strictEqual(panel().props.opacity, 0)
-    FakeFabric.touch(fabric, panel())
+    root.send({ _tag: "Toggled" })
     await settle()
     assert.isUndefined(panel().props.opacity)
   })

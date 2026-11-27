@@ -29,7 +29,6 @@ export const make = () => {
   const kept = new Map<number, Record<string, unknown>>()
   const queued: Array<() => void> = []
   let ios = false
-  let batches = 0
   let open = false
   const need = (tag: number) => {
     const node = nodes.get(tag)
@@ -87,7 +86,6 @@ export const make = () => {
     finishOperationBatch() {
       if (!open) throw new Error("no batch to finish")
       open = false
-      batches++
     },
     createAnimatedNode(tag: number, config: Config) {
       if (nodes.has(tag)) throw new Error("node " + tag + " exists")
@@ -225,7 +223,6 @@ export const make = () => {
     },
     running: () => running.size,
     nodes: () => nodes.size,
-    events: () => events.size,
-    batches: () => batches
+    events: () => events.size
   }
 }
