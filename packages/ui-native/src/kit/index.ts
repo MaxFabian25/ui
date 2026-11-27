@@ -67,3 +67,9 @@ export * as Linking from "./Linking.ts"
  * @since 0.1.0
  */
 export * as Share from "./Share.ts"
+
+/**
+ * @stability experimental
+ * @since 0.1.0
+ */
+export * as Vibration from "./Vibration.ts"
