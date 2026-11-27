@@ -10,9 +10,9 @@ React Native vocabulary and Fabric host for `@effect/ui`. Apps render native vie
 ## Modules
 
 - `Native`: `Native.component`, `Native.H`, the element vocabulary (`view`, `text`, `scroll`, `input`), style and event types, `Native.Host`, and `Native.defineView` for custom native views
-- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported
+- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported. It has `KeyboardAvoidingView`, and the device APIs as namespaces: `AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar` and `Vibration`
 - `NativeHost`: `make`, the `Renderer.Host` that builds Fabric shadow trees and commits them to a surface
-- `NativeApp`: `mount`, `mountEffect`, and `register`, which runs an app on every surface native starts; the `Surface` service
+- `NativeApp`: `mount`, `mountEffect`, and `register`, which runs an app on every surface native starts; the `Surface` service, whose `props` follow the surface's props as native updates them
 - `@effect/ui-native/node`: `NativeMetro.withEffectUi`, the Metro configuration
 
 ## Setup
@@ -51,7 +51,25 @@ An app's `resolver.resolveRequest` also runs for non-external imports in the pre
 
 In development Metro serves the sources. Editing a module that exports only components swaps them in place and keeps their state; editing any other module reloads the app.
 
-On Android, Back closes the app when nothing handles it. An app that adds handlers with React Native's `BackHandler` takes over that default, as it does in a React app.
+## Device APIs
+
+The kit's device APIs call React Native's native modules and device events directly, without loading React Native's JavaScript wrappers. Each reads its device from `Native.Device`, which `NativeApp.register` provides, and each has a value that's safe off a device: a test without one gets a window of 0×0 at scale 1, the `"active"` app state, and a hidden keyboard.
+
+They come in three forms:
+
+- Effects, such as `Linking.openURL(url)` and `Dimensions.get`. One that native can reject fails with `Native.DeviceError`.
+- Commands for `update`, such as `Keyboard.Dismiss` and `Alert.Alert`. A Command can't fail, so one whose Effect can is answered with a `Result`.
+- Subscriptions and Streams of device events, such as `Dimensions.onChange` and `Keyboard.changes`.
+
+```ts
+import { Command } from "@effect/ui"
+import { Linking } from "@effect/ui-native/kit"
+
+// In update:
+$.run(Linking.Open.make({ url: "https://effect.website" }).pipe(Command.asNoop))
+```
+
+On Android, Back closes the app when nothing handles it. The kit's `BackHandler.onPress` handles it while its Subscription runs, and React Native's `BackHandler` takes over that default as it does in a React app. Use one of them: each closes the app when its own handlers pass on a press.
 
 React Native doesn't load the `expo` package itself: an app that doesn't import it saves about 1 MB of Hermes bytecode.
 
