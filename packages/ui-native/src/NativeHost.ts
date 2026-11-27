@@ -25,7 +25,8 @@ import {
   kinds,
   layouts,
   props,
-  surface
+  surface,
+  topKind
 } from "./internal/kinds.ts"
 import * as Native from "./Native.ts"
 
@@ -228,11 +229,9 @@ export const make = (options: Options): {
     command,
     fire,
     commit: () => host.commit!(),
+    // `build` recreates a view whose parent tag changed.
     recreate(n) {
-      if (n.shadow === undefined) return
-      n.shadow = undefined
-      n.pending = undefined
-      n.tag = lastTag += 2
+      n.parentTag = 0
       markDirty(n)
     }
   }
@@ -558,9 +557,7 @@ const listen = (ui: UIManager) => {
     // After the microtask render, restore rejected controlled edits if still mounted.
     if (handle.value !== undefined) {
       setTimeout(() => {
-        let n = handle
-        while (n.parent !== undefined) n = n.parent
-        if (n.kind === surface) setProp(handle, "value", handle.value)
+        if (topKind(handle) === surface) setProp(handle, "value", handle.value)
       }, 0)
     }
   })

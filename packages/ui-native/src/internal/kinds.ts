@@ -137,6 +137,12 @@ export const surface: ViewKind = { viewName: "" }
 /** The kind of the node holding a kept child out of the tree. @internal */
 export const container: ViewKind = { viewName: "" }
 
+/** The kind of the node at the top of `node`'s tree. @internal */
+export const topKind = (node: NativeNode): ViewKind => {
+  while (node.parent !== undefined) node = node.parent
+  return node.kind
+}
+
 /**
  * Setters for props any element takes, added by kit modules such as
  * `Animation`, so the host carries none of their code.

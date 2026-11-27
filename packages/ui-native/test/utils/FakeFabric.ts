@@ -169,6 +169,17 @@ export const find = (
 export const byText = (s: string) => (n: ShadowNode) =>
   n.viewName === "RCTRawText" && n.props.text === s
 
+/** Presses `node`, or ends the touch with `end` at `at`. */
+export const touch = (
+  fabric: ReturnType<typeof make>,
+  node: ShadowNode,
+  end: "topTouchEnd" | "topTouchCancel" = "topTouchEnd",
+  at = { pageX: 10, pageY: 10 }
+) => {
+  fabric.emit(node, "topTouchStart", {})
+  fabric.emit(node, end, { changedTouches: [at] })
+}
+
 export const byName = (name: string) => (n: ShadowNode) => n.viewName === name
 
 /**

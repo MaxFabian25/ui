@@ -34,10 +34,7 @@ describe("Animation without a native driver", () => {
     )
     const panel = () => find((n) => n.props.height === 10)
     assert.strictEqual(panel().props.opacity, 0)
-    fabric.emit(panel(), "topTouchStart", {})
-    fabric.emit(panel(), "topTouchEnd", {
-      changedTouches: [{ pageX: 0, pageY: 0 }]
-    })
+    FakeFabric.touch(fabric, panel())
     await settle()
     assert.isUndefined(panel().props.opacity)
   })

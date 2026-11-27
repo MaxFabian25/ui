@@ -57,9 +57,16 @@
  * @stability experimental
  * @since 0.1.0
  */
+import * as View from "@effect/ui/View"
 import { dual } from "effect/Function"
 import { get } from "react-native/Libraries/TurboModule/TurboModuleRegistry"
-import { commits, container, props, surface } from "../internal/kinds.ts"
+import {
+  commits,
+  container,
+  props,
+  surface,
+  topKind
+} from "../internal/kinds.ts"
 import type * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
 
@@ -326,7 +333,7 @@ export const style: {
     from?: Style<number>
   ): B
 } = dual(
-  (args) => typeof args[0]?.prop === "function",
+  (args) => View.isElementBuilder(args[0]),
   (
     self: Native.Element<unknown>,
     style: Style,
@@ -337,12 +344,21 @@ export const style: {
     const spec: Record<string, Layer> = { ...(self.props.animation as Spec) }
     for (const key in style) {
       const value = style[key as keyof Style]
-      if (value === undefined) delete spec[key]
+      // A transform with no keys, such as `[]` or `[{}]`, animates nothing.
+      if (
+        value === undefined ||
+        (Array.isArray(value) && !(value as Transforms).some(hasKey))
+      ) delete spec[key]
       else spec[key] = { value, transition, from: from?.[key as keyof Style] }
     }
-    return self.prop("animation", spec)
+    return self.prop("animation", hasKey(spec) ? spec : undefined)
   }
 )
+
+const hasKey = (o: object): boolean => {
+  for (const _ in o) return true
+  return false
+}
 
 /**
  * Names a scroll view as the source of `scroll` expressions. Make the name
@@ -471,9 +487,11 @@ const install = () => {
 // The surface's driver, or `undefined` without a native driver.
 const driverOf = (host: Native.ViewHost): Driver | undefined => {
   // Bridgeless iOS registers the module under its TurboModule name.
-  animated ??= (host.os === "ios"
-    ? get<AnimatedModule>("NativeAnimatedTurboModule")
-    : null) ?? get<AnimatedModule>("NativeAnimatedModule") ?? null
+  if (animated === undefined) {
+    animated = (host.os === "ios"
+      ? get<AnimatedModule>("NativeAnimatedTurboModule")
+      : null) ?? get<AnimatedModule>("NativeAnimatedModule") ?? null
+  }
   if (animated === null) return undefined
   let d = drivers.get(host)
   if (d === undefined) {
@@ -483,7 +501,7 @@ const driverOf = (host: Native.ViewHost): Driver | undefined => {
 }
 
 const setSpec = (n: NativeNode, value: unknown, host: Native.ViewHost) => {
-  const spec = normalize(value as Spec | undefined)
+  const spec = value as Spec | undefined
   const d = driverOf(host)
   if (d === undefined) {
     // Without a native driver, the view shows its targets.
@@ -541,23 +559,6 @@ const sourceOf = (d: Driver, name: string): Source => {
     d.sources.set(name, s = { node: undefined, bound: 0, users: 0 })
   }
   return s
-}
-
-// The keys of `spec` that hold a value, or `undefined` if none do, as with
-// `{}` or `{ transform: [] }`.
-const normalize = (spec: Spec | undefined): Spec | undefined => {
-  let out: Record<string, Layer> | undefined
-  let all = true
-  for (const key in spec) {
-    const layer = spec[key]!
-    const items = layer.value
-    if (
-      !Array.isArray(items) ||
-      (items as Transforms).some((item) => Object.keys(item).length > 0)
-    ) (out ??= {})[key] = layer
-    else all = false
-  }
-  return all ? out && spec : out
 }
 
 // A style key's value, with scrolls at offset 0 when `at0`, or else
@@ -646,11 +647,6 @@ const native = (): AnimatedModule => {
   return animated!
 }
 
-const topKind = (n: NativeNode): Native.ViewKind => {
-  while (n.parent !== undefined) n = n.parent
-  return n.kind
-}
-
 const flush = (host: Native.ViewHost) => {
   const d = drivers.get(host)
   if (d === undefined) return
@@ -658,7 +654,8 @@ const flush = (host: Native.ViewHost) => {
     const top = topKind(n)
     // A node outside a surface or a kept child's container has been dropped.
     if (e.spec === undefined || (top !== surface && top !== container)) {
-      dispose(e)
+      release(e)
+      for (const t of e.targets.values()) drop(t)
       d.entries.delete(n)
       continue
     }
@@ -750,16 +747,6 @@ const rebuild = (d: Driver, e: Entry, spec: Spec) => {
   const m = native()
   release(e)
   const kept = new Set<string>()
-  leaves(spec, (path, value) => {
-    if (typeof value === "number") kept.add(path)
-  })
-  for (const [path, t] of e.targets) {
-    if (kept.has(path)) continue
-    if (t.anim !== 0) m.stopAnimation(t.anim)
-    t.anim = 0
-    m.dropAnimatedNode(t.tag)
-    e.targets.delete(path)
-  }
   const nodes: Array<number> = []
   const edges: Array<number> = []
   const sources: Array<Source> = []
@@ -778,6 +765,7 @@ const rebuild = (d: Driver, e: Entry, spec: Spec) => {
       if (path === undefined) {
         return make({ type: "value", value: v, offset: 0 }, [])
       }
+      kept.add(path)
       let t = e.targets.get(path)
       if (t === undefined) {
         const value = from ?? v
@@ -847,6 +835,11 @@ const rebuild = (d: Driver, e: Entry, spec: Spec) => {
   const styleTag = make({ type: "style", style }, Object.values(style))
   const props = make({ type: "props", props: { style: styleTag } }, [styleTag])
   e.graph = { props, nodes, edges, sources }
+  for (const [path, t] of e.targets) {
+    if (kept.has(path)) continue
+    drop(t)
+    e.targets.delete(path)
+  }
 }
 
 const go = (e: Entry, t: Target, to: number, transition: Transition) => {
@@ -897,14 +890,10 @@ const release = (e: Entry) => {
   for (const s of g.sources) s.users--
 }
 
-const dispose = (e: Entry) => {
-  release(e)
+// Stops a target's animation and drops its value node.
+const drop = (t: Target) => {
   const m = native()
-  for (const t of e.targets.values()) {
-    if (t.anim !== 0) m.stopAnimation(t.anim)
-    t.anim = 0
-    m.dropAnimatedNode(t.tag)
-  }
-  e.targets.clear()
-  e.shape = undefined
+  if (t.anim !== 0) m.stopAnimation(t.anim)
+  t.anim = 0
+  m.dropAnimatedNode(t.tag)
 }

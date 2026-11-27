@@ -20,13 +20,7 @@ vi.mock(
 native.animated = FakeAnimated.make()
 const animated: ReturnType<typeof FakeAnimated.make> = native.animated
 
-const touch = (
-  fabric: ReturnType<typeof FakeFabric.make>,
-  node: FakeFabric.ShadowNode
-) => {
-  fabric.emit(node, "topTouchStart", {})
-  fabric.emit(node, "topTouchEnd", { changedTouches: [{ pageX: 0, pageY: 0 }] })
-}
+const touch = FakeFabric.touch
 
 const Sticky = Native.component({
   name: "Sticky",
