@@ -14,5 +14,7 @@
 // aren't callable. Add components with `export *` and non-component modules
 // with `export * as`, in alphabetical order.
 
+export * from "./ActivityIndicator.ts"
 export * as Css from "./Css.ts"
 export * from "./RefreshControl.ts"
+export * from "./Switch.ts"

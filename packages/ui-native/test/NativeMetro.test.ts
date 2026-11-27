@@ -145,6 +145,20 @@ NativeApp.register(NativeApp.mount(App, {}))
           `h.view.style({ transform: Css.transform("scale(2)") })`
         )
       )
+      write(
+        "src/onlySwitch.ts",
+        app(
+          `import { Switch } from "@effect/ui-native/kit"`,
+          "Switch(h, { props: { checked: false } })"
+        )
+      )
+      write(
+        "src/onlyIndicator.ts",
+        app(
+          `import { ActivityIndicator } from "@effect/ui-native/kit"`,
+          "ActivityIndicator(h)"
+        )
+      )
       const bundle = async (entry: string) => {
         const config = await NativeMetro.withEffectUi<NativeMetro.MetroConfig>(
           { projectRoot: root, resolver: { sourceExts: ["ts", "js"] } },
@@ -160,6 +174,14 @@ NativeApp.register(NativeApp.mount(App, {}))
       const css = await bundle("src/css.ts")
       assert.include(css, "processTransform")
       assert.notInclude(css, "processBoxShadow")
+      const onlySwitch = await bundle("src/onlySwitch.ts")
+      assert.include(onlySwitch, "AndroidSwitch")
+      assert.notInclude(onlySwitch, "activityIndicator")
+      assert.notInclude(onlySwitch, "hidesWhenStopped")
+      const onlyIndicator = await bundle("src/onlyIndicator.ts")
+      assert.include(onlyIndicator, "activityIndicator")
+      assert.notInclude(onlyIndicator, "AndroidSwitch")
+      assert.notInclude(onlyIndicator, "setNativeValue")
     },
     30_000
   )
