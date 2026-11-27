@@ -12,6 +12,7 @@
  * classes and attributes on the result:
  * `Input(h, { props, onUpdate }).class("name").attr("name", "name")`.
  * It adds no markup.
+ * Use `InputWithClear` if you also want a sibling Clear button.
  *
  * Naming the input is the caller's job: a `<label>` around it or one
  * pointing at its `id`, or an `aria-label`. A `Field` does it, and
@@ -71,7 +72,11 @@
  * @stability experimental
  * @since 0.1.0
  */
-import type * as Html from "@effect/ui/html/Html"
+import * as Html from "@effect/ui/html/Html"
+import * as Mount from "@effect/ui/Mount"
+import * as View from "@effect/ui/View"
+import * as Effect from "effect/Effect"
+import type { ButtonElement } from "./Button.ts"
 import { flag } from "./internal/attributes.ts"
 
 /**
@@ -179,4 +184,121 @@ export const Input = <Msg, R = never>(
       ? input.on("input", ({ value }) => onUpdate({ value }))
       : input
   })
+}
+
+const ActivateInputClear = Mount.make(
+  "ActivateInputClear",
+  {},
+  (anchor: HTMLSpanElement) =>
+    Effect.callback<never>(() => {
+      const view = anchor.ownerDocument.defaultView
+      const button = anchor.parentElement
+      if (view === null || !(button instanceof view.HTMLButtonElement)) return
+      const activate = (event: MouseEvent) => {
+        const input = button.previousElementSibling
+        if (
+          event.defaultPrevented || !(input instanceof view.HTMLInputElement) ||
+          (input.type !== "text" && input.type !== "search") ||
+          input.value === "" || input.readOnly || input.matches(":disabled") ||
+          button.matches(":disabled")
+        ) return
+        input.value = ""
+        input.dispatchEvent(
+          new view.Event("input", { bubbles: true, composed: true })
+        )
+        input.focus({ preventScroll: true })
+      }
+      button.addEventListener("click", activate)
+      return Effect.sync(() => button.removeEventListener("click", activate))
+    })
+)
+
+/**
+ * Pairs a controlled text or search `Input` with a Clear button.
+ *
+ * **Details**
+ *
+ * Pass the result as children of the same parent. The input and button
+ * render as adjacent siblings, with no wrapper. Provide the input's label
+ * and name the button with its text or an `aria-label`.
+ *
+ * The button uses the input's existing `onUpdate` and returns focus to the
+ * input. It never submits the form. The button is disabled when the input is
+ * empty, read-only, or disabled, including by an enclosing fieldset.
+ *
+ * **Example** (Filter a table of projects)
+ *
+ * ```ts import.meta.vitest
+ * import { UiSchema } from "@effect/ui"
+ * import { Html, HtmlServer } from "@effect/ui/html"
+ * import { Input, InputWithClear } from "@effect/ui-kit"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Message = UiSchema.TaggedEnum({ UpdatedFilter: { value: Schema.String } })
+ * const projects = ["Atlas", "Boreal", "Cedar"]
+ *
+ * const ProjectTable = Html.component({
+ *   name: "ProjectTable",
+ *   model: Schema.String,
+ *   message: Message
+ * }).make({
+ *   init: () => "bo",
+ *   update: ($, { value }) => value,
+ *   view: (h, filter) =>
+ *     h.div(
+ *       h.label.attr("for", "project-filter").children("Filter projects"),
+ *       InputWithClear({
+ *         input: Input(h, {
+ *           props: { value: filter },
+ *           onUpdate: Message.UpdatedFilter
+ *         }).attrs({ id: "project-filter", type: "search" }),
+ *         clear: h.button.children("Clear project filter")
+ *       }),
+ *       h.table(
+ *         h.thead(h.tr(h.th("Project"))),
+ *         h.tbody(
+ *           projects
+ *             .filter((name) => name.toLowerCase().includes(filter.toLowerCase()))
+ *             .map((name) => h.tr.key(name).children(h.td(name)))
+ *         )
+ *       )
+ *     )
+ * })
+ *
+ * const { html } = await Effect.runPromise(HtmlServer.renderToHtml(ProjectTable, {}))
+ * if (!html.includes('type="button">Clear project filter')) throw new Error("Expected a Clear button")
+ * if (!html.includes("Boreal") || html.includes("Atlas")) throw new Error("Expected only matching projects")
+ * ```
+ *
+ * @stability experimental
+ * @category components
+ * @since 0.1.0
+ */
+export const InputWithClear = <Msg, InputR, ClearR>(options: {
+  readonly input: InputElement<Msg, InputR>
+  readonly clear: ButtonElement<NoInfer<Msg>, ClearR>
+}): readonly [View.Element<Msg, InputR>, View.Element<Msg, ClearR>] => {
+  const input = View.build(options.input, [])
+  const type = input.attrs.type?.toLowerCase() ?? "text"
+  const value = input.props.value
+  const disabled = typeof value !== "string" || value === "" ||
+    input.attrs.disabled !== undefined || input.attrs.readonly !== undefined ||
+    (type !== "text" && type !== "search") || input.handlers.input === undefined
+  const clear = View.build(options.clear, [
+    new Html.Element<never, never, never, HTMLSpanElement>("span")
+      .key("@effect/ui-kit/InputWithClear/activation")
+      .attr("hidden", "")
+      .onMount(ActivateInputClear())
+  ])
+  return [
+    input,
+    {
+      ...clear,
+      attrs: {
+        ...clear.attrs,
+        type: "button",
+        ...(disabled ? { disabled: "" } : {})
+      }
+    }
+  ]
 }

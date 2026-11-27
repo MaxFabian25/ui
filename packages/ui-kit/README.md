@@ -48,7 +48,7 @@ Test wrapper event mappings and the props they feed back with `HtmlPlay` on `Tes
 - [Fieldset](src/Fieldset.ts): a native fieldset named by a legend, around several fields, which disables every control and every `Field` inside it at once.
 - [FileDrop](src/FileDrop.ts): a file drop zone and picker trigger with shared `accept` and `multiple` filtering, drag-over state, and `Picked` / `Rejected` events.
 - [Form](src/Form.ts): a native form that focuses its first invalid control after a submit.
-- [Input](src/Input.ts): a native text input whose value lives in your Model.
+- [Input](src/Input.ts): a native text input whose value lives in your Model, with an optional sibling Clear button through `InputWithClear`.
 - [Menu](src/Menu.ts): a button that opens a list of actions, checkbox and radio items and submenus, whose open state lives in your Model, with typeahead, a filter input, several triggers and a viewport that resizes the popup as it moves between them.
 - [Menubar](src/Menubar.ts): a row of menus, as in a desktop application, with one Tab stop, arrow keys that move between the triggers and switch between open menus, and hover that switches while a menu is open.
 - [Meter](src/Meter.ts): a measurement within a known range, such as disk usage, whose value lives in your Model, with a label, a value text and an indicator sized to the value.

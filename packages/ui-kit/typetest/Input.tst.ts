@@ -1,14 +1,21 @@
-import { UiSchema } from "@effect/ui"
-import { Input, type InputElement } from "@effect/ui-kit"
+import { UiSchema, type View } from "@effect/ui"
+import {
+  type ButtonElement,
+  Input,
+  type InputElement,
+  InputWithClear
+} from "@effect/ui-kit"
 import { Html } from "@effect/ui/html"
 import { Context, Schema } from "effect"
 import { describe, expect, it } from "tstyche"
 
 class Clock extends Context.Service<Clock, {}>()("Clock") {}
+class Logger extends Context.Service<Logger, {}>()("Logger") {}
 
 const Msg = UiSchema.TaggedEnum({ UpdatedName: { value: Schema.String } })
 // An input whose mount needs a service, as a stacked part's might.
 declare const needsClock: InputElement<typeof Msg.Type, Clock>
+declare const needsLogger: ButtonElement<typeof Msg.Type, Logger>
 
 const Other = UiSchema.TaggedEnum({ UpdatedOther: { value: Schema.String } })
 
@@ -46,6 +53,39 @@ describe("Input", () => {
           "aria-label",
           "Name"
         )
+      }
+    })
+  })
+})
+
+describe("InputWithClear", () => {
+  it("keeps the two elements' requirements and only accepts a native input and button", () => {
+    Html.component({
+      name: "App",
+      model: Schema.String,
+      message: Msg
+    }).make({
+      init: () => "",
+      update: ($) => $.model,
+      view: (h, model) => {
+        const input = Input(h, {
+          element: needsClock,
+          props: { value: model },
+          onUpdate: Msg.UpdatedName
+        })
+        const pair = InputWithClear({ input, clear: needsLogger })
+        expect(pair).type.toBe<
+          readonly [
+            View.Element<typeof Msg.Type, Clock>,
+            View.Element<typeof Msg.Type, Logger>
+          ]
+        >()
+        expect(InputWithClear).type.not.toBeCallableWith({ input, clear: h.a })
+        expect(InputWithClear).type.not.toBeCallableWith({
+          input: h.textarea,
+          clear: h.button
+        })
+        return h.div(pair)
       }
     })
   })
