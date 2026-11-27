@@ -72,6 +72,13 @@ const input: ViewKind = {
 }
 
 /**
+ * The kind of a surface's root node. A node is mounted while its root is one.
+ *
+ * @internal
+ */
+export const surface: ViewKind = { viewName: "" }
+
+/**
  * Seeded with core vocabulary kinds here so `NativeHost` keeps them even when
  * `Native.tags` is tree-shaken.
  *

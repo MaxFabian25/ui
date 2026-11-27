@@ -21,11 +21,8 @@ declare module "react-native/Libraries/EventEmitter/RCTDeviceEventEmitter" {
   export default RCTDeviceEventEmitter
 }
 
-declare module "react-native/Libraries/NativeModules/specs/NativeDeviceEventManager" {
-  const NativeDeviceEventManager: {
-    readonly invokeDefaultBackPressHandler: () => void
-  } | null
-  export default NativeDeviceEventManager
+declare module "react-native/Libraries/TurboModule/TurboModuleRegistry" {
+  export const get: (name: string) => any
 }
 
 declare module "react-native/Libraries/WebSocket/WebSocket" {

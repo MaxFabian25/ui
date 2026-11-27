@@ -19,7 +19,8 @@
 import type * as Renderer from "@effect/ui/Renderer"
 import type * as View from "@effect/ui/View"
 import type * as Context from "effect/Context"
-import { kinds } from "./internal/kinds.ts"
+import { focus } from "./internal/focus.ts"
+import { kinds, surface } from "./internal/kinds.ts"
 import * as Native from "./Native.ts"
 
 /**
@@ -56,6 +57,7 @@ export interface UIManager {
     node: unknown,
     includeTransform: boolean
   ): ReadonlyArray<number> | null | undefined
+  sendAccessibilityEvent(node: unknown, eventType: string): void
 }
 
 /**
@@ -133,8 +135,7 @@ export class NativeNode {
 }
 
 const rawText: Native.ViewKind = { viewName: "RCTRawText" }
-// Distinct references so restore can tell mounted roots from kept containers.
-const surface: Native.ViewKind = { viewName: "" }
+// Distinct from `surface` so restore can tell mounted roots from kept containers.
 const container: Native.ViewKind = { viewName: "" }
 
 let lastTag = 0
@@ -337,6 +338,9 @@ export const make = (options: Options): {
     blur: (n) => command(n, "blur"),
     scrollTo: (n, x, y, animated = true) =>
       command(n, "scrollTo", [x, y, animated]),
+    accessibilityEvent(n, type) {
+      if (n.shadow !== undefined) ui.sendAccessibilityEvent(n.shadow, type)
+    },
     measure(n) {
       const rect = n.shadow === undefined
         ? undefined
@@ -406,6 +410,15 @@ const listen = (ui: UIManager) => {
       case "topTouchCancel": {
         pressed = undefined
         return
+      }
+      // Native sends these whether or not the input has a handler.
+      case "topFocus": {
+        focus.node = handle
+        break
+      }
+      case "topBlur": {
+        if (focus.node === handle) focus.node = undefined
+        break
       }
       case "topTouchEnd": {
         const target = pressed
