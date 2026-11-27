@@ -18,7 +18,7 @@
  */
 import type * as Renderer from "@effect/ui/Renderer"
 import type * as Context from "effect/Context"
-import { kinds } from "./internal/kinds.ts"
+import { flushInputs, kinds } from "./internal/kinds.ts"
 import { isColor, markDirty, mounted, surface } from "./internal/node.ts"
 import { fire, rectOf, route } from "./internal/touch.ts"
 import * as Native from "./Native.ts"
@@ -215,6 +215,7 @@ export const make = (options: Options): {
     if (n.shadow !== undefined) ui.dispatchCommand(n.shadow, name, args)
   }
   const commit = () => {
+    flushInputs(view)
     if (root.dirty) {
       root.dirty = false
       root.kidsChanged = false

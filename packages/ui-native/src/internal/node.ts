@@ -37,4 +37,4 @@ export const markDirty = (n: NativeNode | undefined) => {
  *
  * @internal
  */
-export const isColor = /(^c|C)olor$/
+export const isColor = /(^c|C)olor(Android)?$/

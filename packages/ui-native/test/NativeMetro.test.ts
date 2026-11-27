@@ -129,7 +129,11 @@ NativeApp.register(NativeApp.mount(App, {}))
       write(
         "src/unused.ts",
         app(
-          `import { Pan, Pressable } from "@effect/ui-native/kit"\nimport "./toggle"`,
+          [
+            `import { clear, setSelection } from "@effect/ui-native/Native"`,
+            `import { Pan, Pressable } from "@effect/ui-native/kit"`,
+            `import "./toggle"`
+          ].join("\n"),
           ""
         )
       )
@@ -148,10 +152,9 @@ NativeApp.register(NativeApp.mount(App, {}))
         )
         return readBundle(config, entry, "android")
       }
-      assert.strictEqual(
-        await bundle("src/unused.ts"),
-        await bundle("src/plain.ts")
-      )
+      const plain = await bundle("src/plain.ts")
+      assert.strictEqual(await bundle("src/unused.ts"), plain)
+      assert.notInclude(plain, "setSelection")
       assert.include(await bundle("src/used.ts"), "FixtureToggleView")
       // Each Css helper brings only its own React Native parser.
       const css = await bundle("src/css.ts")
