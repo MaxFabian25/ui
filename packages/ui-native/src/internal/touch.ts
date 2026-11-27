@@ -1,4 +1,5 @@
 import type { NativeNode } from "../NativeHost.ts"
+import { rootOf } from "./node.ts"
 
 /**
  * The touch payload Fabric sends with `topTouch*`.
@@ -154,6 +155,14 @@ const coasting = new WeakMap<NativeNode, number>()
 // Where the touch being recognized started, and whether a scroll view has it.
 let target: NativeNode | undefined
 let taken = false
+// The target of a touch whose element was removed, until it is cancelled.
+let dropped: NativeNode | undefined
+
+const cancel = () => {
+  const t = dropped
+  dropped = undefined
+  if (t !== undefined) recognize(3, t, {})
+}
 
 /**
  * Routes touch and scroll events to the recognizer. The events still reach
@@ -170,6 +179,7 @@ let taken = false
  * @internal
  */
 export const route = (n: NativeNode, type: string, payload: any): void => {
+  cancel()
   if (!type.startsWith("topTouch")) {
     if (type === "topMomentumScrollBegin") coasting.set(n, Infinity)
     else if (type === "topMomentumScrollEnd") coasting.set(n, Date.now())
@@ -180,6 +190,8 @@ export const route = (n: NativeNode, type: string, payload: any): void => {
   }
   let phase: Phase = 0
   if (target !== undefined) {
+    // An event from another surface, or a removed view, isn't this touch's.
+    if (rootOf(n) !== rootOf(target)) return
     phase = type === "topTouchCancel"
       ? 3
       : type === "topTouchEnd" && !(payload?.touches?.length > 0)
@@ -202,14 +214,18 @@ export const route = (n: NativeNode, type: string, payload: any): void => {
 /**
  * Cancels the touch when `n`, which is leaving the tree, holds its target.
  * Native may never end a touch on a removed view. The cancel runs after the
- * render that removes it, and the next touch starts afresh.
+ * render that removes it, or before the next event if that comes first, and
+ * the next touch starts afresh.
  *
  * @internal
  */
 export const drop = (n: NativeNode) => {
   const t = target
   if (t === undefined || !under(t, n)) return
-  if (!taken) queueMicrotask(() => recognize(3, t, {}))
+  if (!taken) {
+    dropped = t
+    queueMicrotask(cancel)
+  }
   target = undefined
   taken = false
 }

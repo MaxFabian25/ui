@@ -115,17 +115,20 @@ describe("Pan", { concurrent: false }, () => {
     assert.deepStrictEqual(log(), ["in", "out", "start 20", "move 20", "end 2"])
   })
 
-  it("ends a touch whose element leaves, without taking the next one", async () => {
+  it("ends a touch whose element leaves, without ending another surface's", async () => {
     const a = await setup(true)
+    const b = await setup(true)
     a.fabric.emit(a.text, "topTouchStart", at(10, 0))
     a.fabric.emit(a.text, "topTouchMove", at(30, 10))
-    await a.close()
+    // B's touch starts before the cancel of A's, which waits for a microtask.
+    a.made.host.remove(a.made.root.first!)
+    b.fabric.emit(b.text, "topTouchStart", at(10, 0))
     assert.deepStrictEqual(a.fabric.responders, [
       [a.pan.tag, true, true],
       [a.pan.tag, false, true]
     ])
-    const b = await setup(true)
-    b.fabric.emit(b.text, "topTouchStart", at(10, 0))
+    // A late native cancel on A's removed view isn't B's.
+    a.fabric.emit(a.text, "topTouchCancel", {})
     b.fabric.emit(b.text, "topTouchEnd", at(10, 10, false))
     await b.settle()
     assert.deepStrictEqual(b.log(), ["in", "press"])

@@ -9,15 +9,22 @@ import type { NativeNode } from "../NativeHost.ts"
 export const surface: ViewKind = { viewName: "" }
 
 /**
+ * The root of the tree the node is in: a surface's root while mounted.
+ *
+ * @internal
+ */
+export const rootOf = (n: NativeNode): NativeNode => {
+  while (n.parent !== undefined) n = n.parent
+  return n
+}
+
+/**
  * Whether the node is in a surface's tree, not removed or in a kept
  * container.
  *
  * @internal
  */
-export const mounted = (n: NativeNode): boolean => {
-  while (n.parent !== undefined) n = n.parent
-  return n.kind === surface
-}
+export const mounted = (n: NativeNode): boolean => rootOf(n).kind === surface
 
 /**
  * Marks the node and the nodes around it for the next commit.
