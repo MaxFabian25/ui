@@ -1376,6 +1376,7 @@ export const StreamService: <Self>() => <
       readonly tags?: ReadonlyArray<Tag> | undefined
       readonly staleTime?: never
       readonly refetchInterval?: never
+      readonly reactivityKeys?: never
     }
 ) => StreamService<
   Self,
@@ -1397,7 +1398,12 @@ export const StreamService: <Self>() => <
   queryClass(makeDef(
     name,
     // Overridden, not left out: an options variable can still hold them.
-    { ...options, staleTime: 0, refetchInterval: undefined },
+    {
+      ...options,
+      staleTime: 0,
+      refetchInterval: undefined,
+      reactivityKeys: undefined
+    },
     undefined,
     liveOps
   ))
@@ -5014,7 +5020,7 @@ const buildCache = (
     if (existing === undefined) {
       queries.set(def.name, def)
       if (
-        !settleOnce && def.reactivityKeys !== undefined &&
+        !disposed && !settleOnce && def.reactivityKeys !== undefined &&
         reactivity === undefined
       ) {
         report(
@@ -5057,7 +5063,8 @@ const buildCache = (
   ): Entry => {
     const found = lookup(def, argsKey)
     if (found !== undefined) return found
-    const keys = reactivity !== undefined && def.reactivityKeys !== undefined
+    const keys = !disposed && reactivity !== undefined &&
+        def.reactivityKeys !== undefined
       ? def.reactivityKeys(args)
       : undefined
     const entry: Entry = {
