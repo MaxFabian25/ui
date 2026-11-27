@@ -10,7 +10,7 @@ React Native vocabulary and Fabric host for `@effect/ui`. Apps render native vie
 ## Modules
 
 - `Native`: `Native.component`, `Native.H`, the element vocabulary (`view`, `text`, `scroll`, `input`), style, prop and event types, `Native.Host`, `Native.Device`, `Native.clear`, `Native.setSelection`, and `Native.defineView` for custom native views
-- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported — `Css`, `KeyboardAvoidingView`, `RefreshControl`, and the device APIs as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
+- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported: `Css`, `KeyboardAvoidingView`, `RefreshControl`, and the device APIs as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
 - `NativeHost`: `make`, the `Renderer.Host` that builds Fabric shadow trees and commits them to a surface
 - `NativeApp`: `mount`, `mountEffect`, and `register`, which runs an app on every surface native starts; the `Surface` service, whose `props` follow the surface's props as native updates them
 - `@effect/ui-native/node`: `NativeMetro.withEffectUi`, the Metro configuration
@@ -53,12 +53,12 @@ In development Metro serves the sources. Editing a module that exports only comp
 
 ## Device APIs
 
-The kit's device APIs call React Native's native modules and device events directly, without loading React Native's JavaScript wrappers. Each reads its device from `Native.Device`, which `NativeApp.register` provides, and each has a value that's safe off a device: a test without one gets a window of 0×0 at scale 1, the `"active"` app state, and a hidden keyboard.
+The kit's device APIs use native modules and device events directly rather than React Native's JavaScript wrappers. `NativeApp.register` provides their `Native.Device` service. Tests can provide a fake device; without one, defaults include a 0×0 window at scale 1, the `"active"` app state, and a hidden keyboard.
 
 They come in three forms:
 
-- Effects, such as `Linking.openURL(url)` and `Dimensions.get`. One that native can reject fails with `Native.DeviceError`.
-- Commands for `update`, such as `Keyboard.Dismiss` and `Alert.Alert`. A Command can't fail, so one whose Effect can is answered with a `Result`.
+- Effects, such as `Linking.openURL(url)` and `Dimensions.get`. Fallible calls report `Native.DeviceError`.
+- Commands for `update`, such as `Keyboard.Dismiss` and `Alert.Alert`. Commands for fallible calls return a `Result`.
 - Subscriptions and Streams of device events, such as `Dimensions.onChange` and `Keyboard.changes`.
 
 ```ts
