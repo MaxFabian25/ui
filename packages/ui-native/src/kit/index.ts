@@ -61,3 +61,9 @@ export * from "./KeyboardAvoidingView.ts"
  * @since 0.1.0
  */
 export * as Linking from "./Linking.ts"
+
+/**
+ * @stability experimental
+ * @since 0.1.0
+ */
+export * as Share from "./Share.ts"
