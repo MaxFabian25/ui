@@ -149,6 +149,9 @@ export interface Plugin {
     config: { readonly root?: string | undefined },
     env: { readonly isPreview?: boolean | undefined }
   ): Promise<object>
+  configResolved(config: {
+    readonly html?: { readonly cspNonce?: string | undefined } | undefined
+  }): void
   resolveId(source: string): string | undefined
   load(this: LoadContext, id: string): Promise<string | undefined>
   configureServer(server: DevServer): () => void
@@ -259,6 +262,7 @@ const declaration = [
 export const plugin = (options: Options): Plugin => {
   const origin = options.origin ?? "http://localhost"
   let devServer: DevServer | undefined
+  let cspNonce: string | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
   // Closes each dev server, by its client environment. A restart
@@ -296,6 +300,9 @@ export const plugin = (options: Options): Plugin => {
         }
       }
     }),
+    configResolved(config) {
+      cspNonce = config.html?.cspNonce
+    },
     resolveId: (source) =>
       source === documentId || source === serverId ? `\0${source}` : undefined,
     async load(id) {
@@ -303,7 +310,14 @@ export const plugin = (options: Options): Plugin => {
         return [
           `import { document as fill } from "@effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
-          `export const document = (rendered) => fill(template, rendered)`
+          ...(cspNonce !== undefined && cspNonce !== ""
+            ? [
+              `const noncePlaceholder = ${JSON.stringify(cspNonce)}`,
+              `export const document = (rendered, options) => fill(template, rendered, options?.nonce === undefined ? options : { noncePlaceholder, ...options })`
+            ]
+            : [
+              `export const document = (rendered, options) => fill(template, rendered, options)`
+            ])
         ].join("\n")
       }
       if (id === `\0${serverId}`) {

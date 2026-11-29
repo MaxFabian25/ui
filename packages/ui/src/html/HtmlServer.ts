@@ -262,6 +262,29 @@ export const serializeState = (state: Renderer.State): string =>
   )
 
 /**
+ * Options for {@link document}.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface DocumentOptions {
+  /**
+   * CSP nonce added as a `nonce` attribute on the
+   * `<script type="application/json" id="state">` tag. When
+   * `noncePlaceholder` is also set, occurrences of that placeholder in the
+   * template are replaced with the escaped nonce before rendered markup is
+   * inserted.
+   */
+  readonly nonce?: string | undefined
+  /**
+   * Placeholder string in the template (such as Vite's `html.cspNonce`) to
+   * replace with `nonce` before rendered markup is inserted.
+   */
+  readonly noncePlaceholder?: string | undefined
+}
+
+/**
  * Fills an HTML template with a rendered page.
  *
  * **When to use**
@@ -274,7 +297,11 @@ export const serializeState = (state: Renderer.State): string =>
  * It adds `htmlAttributes` and `bodyAttributes` right after the `<html>`
  * and `<body>` tag names, puts `head` before `</head>`, replaces the
  * `<!--app-html-->` marker with `html`, and adds the state as
- * `<script type="application/json" id="state">` before `</body>`.
+ * `<script type="application/json" id="state">` before `</body>`. When
+ * `options.nonce` is set, the state script receives an escaped `nonce`
+ * attribute; when `options.noncePlaceholder` is also set, occurrences of that
+ * placeholder in `template` are replaced with the escaped nonce before
+ * rendered markup is inserted.
  *
  * **Gotchas**
  *
@@ -307,22 +334,32 @@ export const serializeState = (state: Renderer.State): string =>
  */
 export const document = (
   template: string,
-  rendered: Rendered<unknown>
+  rendered: Rendered<unknown>,
+  options?: DocumentOptions
 ): string => {
   if (!template.includes(appMarker)) {
     throw new Error(`The document template has no ${appMarker} marker`)
   }
-  let html = withAttributes(
-    template,
+  const nonce = options?.nonce !== undefined && options.nonce !== ""
+    ? server.escapeAttribute(options.nonce)
+    : undefined
+  let html = nonce !== undefined &&
+      options?.noncePlaceholder !== undefined &&
+      options.noncePlaceholder !== ""
+    ? template.replaceAll(options.noncePlaceholder, () => nonce)
+    : template
+  html = withAttributes(
+    html,
     /<html(?=[\s/>])/i,
     rendered.htmlAttributes
   )
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
+  const nonceAttribute = nonce === undefined ? "" : ` nonce="${nonce}"`
   html = insertBefore(
     html,
     "</body>",
-    `<script type="application/json" id="state">${
+    `<script${nonceAttribute} type="application/json" id="state">${
       serializeState(rendered.state)
     }</script>`
   )

@@ -9,11 +9,17 @@
  * @since 0.1.0
  */
 declare module "virtual:@effect/ui/document" {
-  import type { Rendered } from "@effect/ui/html/HtmlServer"
+  import type { DocumentOptions, Rendered } from "@effect/ui/html/HtmlServer"
   /**
    * Fills the app's `index.html` with a rendered page, using
    * `HtmlServer.document`. In dev the template is `index.html` after Vite's
    * HTML transforms, and in a build it is the client build's `index.html`.
+   * When Vite's `html.cspNonce` is set and `options.nonce` is passed, the
+   * placeholder in the template is replaced with the escaped nonce before
+   * rendered markup is inserted.
    */
-  export const document: (rendered: Rendered<unknown>) => string
+  export const document: (
+    rendered: Rendered<unknown>,
+    options?: DocumentOptions
+  ) => string
 }

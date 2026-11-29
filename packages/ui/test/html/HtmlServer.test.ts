@@ -4285,4 +4285,40 @@ describe("HtmlServer.document", () => {
       HtmlServer.document("<html><head></head><body></body></html>", rendered)
     ).toThrowError(/<!--app-html-->/)
   })
+
+  it("adds an escaped nonce to the state script and replaces noncePlaceholder only in the template", () => {
+    const template =
+      "<!doctype html><html><head><link rel=\"stylesheet\" nonce=\"__CSP_NONCE__\" href=\"/app.css\"></head>" +
+      "<body><div id=\"app\"><!--app-html--></div>" +
+      "<script type=\"module\" nonce=\"__CSP_NONCE__\" src=\"/app.js\"></script></body></html>"
+    const renderedWithPlaceholder: HtmlServer.Rendered<unknown> = {
+      ...rendered,
+      html: "<h1>__CSP_NONCE__</h1>",
+      head: "<title>__CSP_NONCE__</title>",
+      state: { note: "__CSP_NONCE__" }
+    }
+
+    const page = HtmlServer.document(template, renderedWithPlaceholder, {
+      nonce: "abc$&\"<>",
+      noncePlaceholder: "__CSP_NONCE__"
+    })
+
+    expect(page).toBe(
+      "<!doctype html><html lang=\"en\"><head>" +
+        "<link rel=\"stylesheet\" nonce=\"abc$&amp;&quot;&lt;&gt;\" href=\"/app.css\">" +
+        "<title>__CSP_NONCE__</title></head>" +
+        "<body><div id=\"app\"><h1>__CSP_NONCE__</h1></div>" +
+        "<script type=\"module\" nonce=\"abc$&amp;&quot;&lt;&gt;\" src=\"/app.js\"></script>" +
+        "<script nonce=\"abc$&amp;&quot;&lt;&gt;\" type=\"application/json\" id=\"state\">{\"note\":\"__CSP_NONCE__\"}</script>" +
+        "</body></html>"
+    )
+  })
+
+  it("omits the nonce attribute when nonce is empty", () => {
+    const template =
+      "<html><head></head><body><div id=\"app\"><!--app-html--></div></body></html>"
+    expect(HtmlServer.document(template, rendered, { nonce: "" })).toBe(
+      HtmlServer.document(template, rendered)
+    )
+  })
 })

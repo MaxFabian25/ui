@@ -474,4 +474,77 @@ describe("HtmlServerVite.plugin", () => {
       }
     }
   )
+
+  it(
+    "substitutes Vite html.cspNonce per request in dev and production server builds",
+    async () => {
+      const placeholder = "__TEST_CSP_NONCE__"
+      const server = await createServer(
+        config({
+          html: { cspNonce: placeholder },
+          server: { port: 0, strictPort: false },
+          plugins: [plugin({ entry: "/src/entry.nonce.ts" })]
+        })
+      )
+      await server.listen()
+      try {
+        const origin = server.resolvedUrls!.local[0]!
+        const first = await (
+          await fetch(new URL("/", origin), { headers: { "x-nonce": "dev-1" } })
+        ).text()
+        const second = await (
+          await fetch(new URL("/", origin), { headers: { "x-nonce": "dev-2" } })
+        ).text()
+
+        expect(first).toContain("nonce=\"dev-1\"")
+        expect(first).toContain(
+          "<script nonce=\"dev-1\" type=\"application/json\" id=\"state\">"
+        )
+        expect(first).not.toContain(placeholder)
+        expect(second).toContain("nonce=\"dev-2\"")
+        expect(second).not.toContain("nonce=\"dev-1\"")
+      } finally {
+        await server.close()
+      }
+
+      const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-nonce-"))
+      const clientOutDir = path.join(dir, "client")
+      const serverOutDir = path.join(dir, "server")
+      try {
+        const builder = await createBuilder(
+          config({
+            html: { cspNonce: placeholder },
+            build: { outDir: clientOutDir, emptyOutDir: true },
+            plugins: [plugin({ entry: "/src/entry.nonce.ts", serverOutDir })]
+          })
+        )
+        await builder.buildApp()
+
+        const built = (await import(
+          pathToFileURL(path.join(serverOutDir, "index.js")).href
+        )) as {
+          readonly handler: (request: Request) => Promise<Response>
+          readonly dispose: () => Promise<void>
+        }
+        try {
+          const response = await built.handler(
+            new Request("http://localhost/", {
+              headers: { "x-nonce": "prod-42" }
+            })
+          )
+          const html = await response.text()
+          expect(html).toContain("nonce=\"prod-42\"")
+          expect(html).toContain(
+            "<script nonce=\"prod-42\" type=\"application/json\" id=\"state\">"
+          )
+          expect(html).not.toContain(placeholder)
+        } finally {
+          await built.dispose()
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000
+  )
 })

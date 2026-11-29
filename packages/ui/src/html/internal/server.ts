@@ -64,7 +64,8 @@ const escapeText = (text: string): string =>
       char === "&" ? "&amp;" : char === "<" ? "&lt;" : "&gt;")
     : text
 
-const escapeAttribute = (value: string): string =>
+/** @internal */
+export const escapeAttribute = (value: string): string =>
   attributeSpecial.test(value)
     ? value.replace(
       /[&"<>]/g,
